@@ -8,7 +8,16 @@
 - `src/scene.js` 场景、渲染与幽灵的来去；`src/wraith.js` 幽灵的形状（密度场，脸是挖空的）；`src/util.js` 噪声与工具函数
 - 幽灵数量随时间起伏：会从边缘飘进来、淡入、游荡，再溶解或飘走；移动时留下残影，闪烁时字符行会错位
 - 天空、墓碑和暗角每个主题只绘制一次，字符按颜色批量绘制，60/120Hz 下单帧约 4ms
+- 雾和光晕先在小画布上平滑放大 3 倍，再拉伸到全屏：画面不变，没有显卡时每层从约 10ms 降到约 3ms
 - 明暗主题切换在场景内逐帧平滑过渡配色，并与页面 CSS 颜色同步；尊重 `prefers-reduced-motion`
+- 两套主题的静态层和一帧半深半浅的过渡画面在页面空闲时预先画好，第一次切换也不卡
+
+## 用到它的地方
+
+- [ghost.deawie.com](https://ghost.deawie.com)：本仓库本身
+- [deawie.com](https://deawie.com)：首页背景
+- [monitor-theme-Glyphscape](https://github.com/Ethan2258/monitor-theme-Glyphscape)：Monitor 探针主题的「幽灵鬼域」场景
+- [Ethan2258](https://github.com/Ethan2258)：GitHub 个人主页动图
 
 ## 嵌入到别的页面
 
