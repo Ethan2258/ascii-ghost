@@ -131,6 +131,18 @@ export function mount(canvas, opts = {}) {
   const glowC = document.createElement("canvas");
   const gctx = glowC.getContext("2d", { willReadFrequently: true });
   let glowImg = null;
+  // Fog and glow grow to full screen in two steps: a smooth (bicubic) 3x on a small canvas, then
+  // a plain bilinear stretch. Looks the same as one bicubic stretch, but where the page is drawn
+  // without a GPU that stretch alone cost ~7-10 ms a frame per layer; this way it is ~2 ms.
+  const UP = 3;
+  const fogU = document.createElement("canvas"), fuctx = fogU.getContext("2d");
+  const glowU = document.createElement("canvas"), guctx = glowU.getContext("2d");
+  function smoothUp(src, dst, x) {
+    x.globalCompositeOperation = "copy";
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
+    x.drawImage(src, 0, 0, dst.width, dst.height);
+    return dst;
+  }
 
   // --------------------------------------------------------------- layout
 
@@ -152,6 +164,8 @@ export function mount(canvas, opts = {}) {
     fogC.width = gcols; fogC.height = grows; fogImg = fctx.createImageData(gcols, grows);
     glowC.width = cols; glowC.height = rows;
     glowImg = gctx.createImageData(cols, rows);
+    fogU.width = gcols * UP; fogU.height = grows * UP;
+    glowU.width = cols * UP; glowU.height = rows * UP;
     buildGround();
     caches = {};
     prewarm();
@@ -272,6 +286,11 @@ export function mount(canvas, opts = {}) {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
     idle(() => cache(THEMES.dark));
     idle(() => cache(THEMES.light));
+    idle(() => { // and one half-blended frame, off screen, so the first switch meets nothing new
+      if (!dens || fade) return;
+      const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height;
+      paintTheme(c.getContext("2d"), blendThemes(THEMES.dark, THEMES.light, 0.5), time);
+    });
   }
 
   function cache(pal) {
@@ -1008,8 +1027,8 @@ export function mount(canvas, opts = {}) {
         }
       }
       fctx.putImageData(fogImg, 0, 0);
-      targetCtx.imageSmoothingEnabled = true; targetCtx.imageSmoothingQuality = "high";
-      targetCtx.drawImage(fogC, -cw, -ch, gcols * 2 * cw, grows * 2 * ch);
+      targetCtx.imageSmoothingEnabled = true; targetCtx.imageSmoothingQuality = "low";
+      targetCtx.drawImage(smoothUp(fogC, fogU, fuctx), -cw, -ch, gcols * 2 * cw, grows * 2 * ch);
     }
 
     // soft light that follows each wraith's exact shape
@@ -1020,16 +1039,17 @@ export function mount(canvas, opts = {}) {
       gd[o + 3] = v > 0.02 ? Math.min(255, v * 255 * pal.glowA) : 0;
     }
     gctx.putImageData(glowImg, 0, 0);
+    const glow = smoothUp(glowC, glowU, guctx);
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = "high";
+    targetCtx.imageSmoothingQuality = "low";
     if (mixing && pal.from.blend !== pal.to.blend) { // each theme lights its ghosts its own way: fade one into the other
       targetCtx.globalCompositeOperation = pal.from.blend; targetCtx.globalAlpha = 1 - k;
-      targetCtx.drawImage(glowC, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
+      targetCtx.drawImage(glow, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
       targetCtx.globalAlpha = k;
     }
     targetCtx.globalCompositeOperation = mixing ? pal.to.blend : pal.blend;
-    targetCtx.drawImage(glowC, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
+    targetCtx.drawImage(glow, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
     targetCtx.restore();
 
     // collect every glyph into colour buckets, then draw bucket by bucket
