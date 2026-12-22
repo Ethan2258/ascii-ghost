@@ -2,9 +2,9 @@
 // Serve the repository first (python -m http.server 8899). Needs playwright-core and a
 // Chromium; CHROME=/path/to/chrome picks the binary (CI uses the runner's Google Chrome).
 //
-// Checks the live page (draws, no console errors, theme switch, routing), the embedding
-// API that other pages vendor (mount with fps / maxDpr / leftTree, destroy) and that the
-// record mode stays a deterministic loop.
+// Checks the live page (draws from its worker, no console errors, theme switch, routing; and on
+// the page's own thread when the worker cannot start), the embedding API that other pages vendor
+// (mount with fps / maxDpr / leftTree, destroy) and that the record mode stays a deterministic loop.
 import { chromium } from "playwright-core";
 
 const url = process.argv[2] || "http://127.0.0.1:8899/";
@@ -12,8 +12,10 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failures.push(what); };
 
-async function open(path, viewport, deviceScaleFactor = 1) {
+/** `files`: requests to hold back for `delay` ms, or to refuse when there is no delay. */
+async function open(path, viewport, deviceScaleFactor = 1, files = null, delay = 0) {
   const page = await browser.newPage({ viewport, deviceScaleFactor });
+  if (files) await page.route(files, (route) => (delay ? setTimeout(() => route.continue().catch(() => {}), delay) : route.abort()));
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -21,22 +23,45 @@ async function open(path, viewport, deviceScaleFactor = 1) {
   return { page, errors };
 }
 
-/** Share of canvas pixels that differ from the top-left one: 0 means nothing was drawn. */
+/** Share of canvas pixels that differ from the top-left one: 0 means nothing was drawn. Read from
+ *  a copy, since a canvas handed to a worker has no context here. */
 const inked = (page, selector) => page.evaluate((sel) => {
   const c = document.querySelector(sel);
-  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const copy = new OffscreenCanvas(c.width, c.height).getContext("2d");
+  copy.drawImage(c, 0, 0);
+  const d = copy.getImageData(0, 0, c.width, c.height).data;
   let n = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) n++;
   return n / (d.length / 4);
 }, selector);
 
+/** Whether the scene in the worker draws with Geist Mono: its own font string must give the same
+ *  glyphs as one the worker has never used. (The font counting as loaded does not prove it.) */
+const usesFont = (worker) => worker.evaluate(async () => {
+  const P = OffscreenCanvasRenderingContext2D.prototype, fillText = P.fillText;
+  let used = "";
+  P.fillText = function (...a) { used = this.font; return fillText.apply(this, a); };
+  await new Promise((r) => setTimeout(r, 300));
+  P.fillText = fillText;
+  const draw = (font) => {
+    const ctx = new OffscreenCanvas(300, 30).getContext("2d");
+    ctx.font = font;
+    [..."%#=:.@$&*+abcXYZ"].forEach((g, i) => ctx.fillText(g, i * 12 + 4, 20));
+    return ctx.getImageData(0, 0, 300, 30).data.join();
+  };
+  return used !== "" && draw(used) === draw(used.replace(/ui-monospace.*/, "serif"));
+});
+
 try {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     const at = `${viewport.width}px`;
-    const { page, errors } = await open("./", viewport);
-    await page.waitForFunction(() => window.ghostRealm && document.fonts.status === "loaded");
+    const { page, errors } = await open("./", viewport, 1, "**/*.woff2", 400); // the font comes late
+    await page.waitForFunction(() => window.ghostRealm?.thread !== "starting" && document.fonts.status === "loaded");
     await page.waitForTimeout(1200);
     check((await inked(page, "#sky")) > 0.02, `${at}: the scene is drawn`);
+    const thread = await page.evaluate(() => window.ghostRealm.thread);
+    check(thread === "worker", `${at}: it runs in the worker (${thread})`);
+    check(thread === "worker" && (await usesFont(page.workers()[0])), `${at}: its glyphs are Geist Mono`);
 
     const before = await page.evaluate(() => document.documentElement.dataset.theme);
     await page.click("nav button");
@@ -58,6 +83,19 @@ try {
     const stats = await page.evaluate(() => window.ghostRealm.stats());
     check(Number.isFinite(stats.median), `${at}: frames are being stepped (median ${stats.median?.toFixed(2)} ms)`);
     check(errors.length === 0, `${at}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The worker cannot start: the page draws the same scene itself. (The blocked request is the one
+  // console error expected here.)
+  {
+    const { page, errors } = await open("./", { width: 1280, height: 800 }, 1, "**/realm-worker.js");
+    await page.waitForFunction(() => window.ghostRealm?.thread === "page", null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    const { thread, median } = await page.evaluate(async () => ({ thread: window.ghostRealm.thread, median: (await window.ghostRealm.stats()).median }));
+    check(thread === "page" && Number.isFinite(median) && (await inked(page, "#sky")) > 0.02, `no worker: the scene is drawn on the page (${thread})`);
+    const others = errors.filter((e) => !/Failed to load resource/.test(e));
+    check(others.length === 0, `no worker: no other console errors${others.length ? ": " + others.join(" | ") : ""}`);
     await page.close();
   }
 
@@ -143,6 +181,7 @@ try {
         step: distance(first, second),
       };
     }, n);
+    check(page.workers().length === 0, "record: the scene stays on the page's thread");
     check(r.png, "record: frames are PNG data URLs");
     check(r.distinct === n, `record: the ${n} frames all differ (${r.distinct} distinct)`);
     check(r.loop < r.step * 0.25, `record: the loop closes (frame 0 again differs by ${r.loop.toFixed(2)}, neighbours by ${r.step.toFixed(2)})`);
