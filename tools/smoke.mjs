@@ -324,10 +324,17 @@ try {
       canvas.dispatchEvent(new Event("contextrestored"));
       await new Promise((r) => setTimeout(r, 1500));
       const lost = paints - settled - font;
+      // a script may load the font first and add it to the page afterwards: no event tells of that
+      const other = await new FontFace("Geist Mono", "url(./fonts/geist-mono-latin-400-normal.woff2)", { weight: "500" }).load();
+      const before = paints;
+      document.fonts.add(other);
+      await new Promise((r) => setTimeout(r, 2500));
+      const added = paints - before;
       sky.destroy(); canvas.remove(); CanvasRenderingContext2D.prototype.createPattern = createPattern;
-      return { settled, font, lost };
+      return { settled, font, lost, added };
     });
     check(r.settled > 0 && r.font > 0, `the page's font arriving late repaints the static layers (${r.font})`);
+    check(r.added > 0, `so does the font added once it is loaded (${r.added})`);
     check(r.lost > 0, `a restored canvas repaints the static layers (${r.lost})`);
     check(errors.length === 0, `late font: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
