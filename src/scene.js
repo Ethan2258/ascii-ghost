@@ -1432,8 +1432,17 @@ export function mount(canvas, opts = {}) {
   if (boxObserver) boxObserver.observe(canvas);
   addEventListener("resize", onResize); // devicePixelRatio changes (zoom) do not resize the box
   // The kept layers and the glyphs are drawn with the page's font: again, whenever that arrives.
-  const onFont = (e) => { if (!e.fontfaces || e.fontfaces.some((f) => /Geist Mono/.test(f.family))) refresh(); };
+  const onFont = (e) => { faces = document.fonts.size; if (!e.fontfaces || e.fontfaces.some((f) => /Geist Mono/.test(f.family))) refresh(); };
   if (document.fonts) document.fonts.addEventListener("loadingdone", onFont);
+  // No event tells of a face that was loaded before it was added to the page: look now and then.
+  let faces = document.fonts ? document.fonts.size : 0, facesAt = 0;
+  function lookForFont(now) {
+    if (!document.fonts || now - facesAt < 1000) return;
+    facesAt = now;
+    if (document.fonts.size === faces) return;
+    faces = document.fonts.size;
+    if ([...document.fonts].some((f) => f.status === "loaded" && /Geist Mono/.test(f.family))) refresh();
+  }
   const onRestored = () => { noiseTile = null; refresh(); }; // the GPU lost what it held, the kept layers with it
   canvas.addEventListener("contextrestored", onRestored);
 
@@ -1509,6 +1518,7 @@ export function mount(canvas, opts = {}) {
     if (!inView) { lastNow = now; return; } // and no catching up on return
     if (opts.fps > 0 && now - drawnAt < 1000 / opts.fps - 2) return;
     drawnAt = now;
+    lookForFont(now);
     frame(now);
   }
   // Loading is split in three, so none of it holds the page for long: the layout above, the static
