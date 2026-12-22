@@ -80,7 +80,11 @@ try {
     }));
     check(routed.active === "projects" && routed.title.endsWith("projects"), `${at}: #/projects shows the project list`);
 
+    // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
+    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js")).glyphLayer());
+    await page.waitForFunction(async (gpu) => !gpu || (await window.ghostRealm.stats()).renderer === "webgl", gpu, { timeout: 5000 }).catch(() => {});
     const stats = await page.evaluate(() => window.ghostRealm.stats());
+    check(stats.renderer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${stats.renderer})`);
     check(Number.isFinite(stats.median), `${at}: frames are being stepped (median ${stats.median?.toFixed(2)} ms)`);
     check(errors.length === 0, `${at}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
@@ -89,7 +93,7 @@ try {
   // The worker cannot start: the page draws the same scene itself. (The blocked request is the one
   // console error expected here.)
   {
-    const { page, errors } = await open("./", { width: 1280, height: 800 }, 1, "**/realm-worker.js");
+    const { page, errors } = await open("./", { width: 1280, height: 800 }, 1, "**/realm-worker.js*");
     await page.waitForFunction(() => window.ghostRealm?.thread === "page", null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1200);
     const { thread, median } = await page.evaluate(async () => ({ thread: window.ghostRealm.thread, median: (await window.ghostRealm.stats()).median }));
