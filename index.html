@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#060808">
 <link rel="icon" href="./favicon.svg?v=ghost" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="./src/realm.js">
 <script>
   try {
     var stored = localStorage.getItem("theme");
@@ -189,4 +190,5 @@
   </section>
 </main>
 
-<script type="module" src="./src/main.js"></script>
+<!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; change it when main.js changes -->
+<script type="module" src="./src/main.js?v=20261222"></script>

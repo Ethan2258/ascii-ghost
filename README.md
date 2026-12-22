@@ -6,6 +6,7 @@
 
 - 纯 ES Module + 单个 `<canvas>`，无构建、无依赖
 - `src/scene.js` 场景、渲染与幽灵的来去；`src/wraith.js` 幽灵的形状（密度场，脸是挖空的）；`src/util.js` 噪声与工具函数
+- 本站的场景在 Web Worker 里画（OffscreenCanvas），页面主线程不用等它，机器再慢，点击和滚动也不卡：`src/realm.js` 在页面侧转发画布大小、文字位置和指针，`src/realm-worker.js` 在 worker 里原样运行 `scene.js`。浏览器不支持、worker 起不来，或是 Safari 时，自动回到主线程画
 - 幽灵数量随时间起伏：会从边缘飘进来、淡入、游荡，再溶解或飘走；移动时留下残影，闪烁时字符行会错位
 - 天空、墓碑和暗角每个主题只绘制一次，字符按颜色批量绘制，60/120Hz 下单帧约 4ms
 - 雾和光晕先在小画布上平滑放大 3 倍，再拉伸到全屏：画面不变，没有显卡时每层从约 10ms 降到约 3ms
@@ -21,7 +22,7 @@
 
 ## 嵌入到别的页面
 
-`src/` 可以直接拿去用，画布放在页面任何位置、任何大小都行：
+`src/` 可以直接拿去用，画布放在页面任何位置、任何大小都行（下面的 `mount` 在页面主线程上画）：
 
 ```js
 import { mount } from "./src/scene.js";
@@ -47,7 +48,7 @@ python -m http.server 8899
 
 快速检查：`node tools/check.mjs`。它不开浏览器，一秒内确认脚本语法、模块之间的导入导出和 `index.html` 链接的文件都对得上。改完先跑它。
 
-完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
+完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来（在 worker 里，用对字体；worker 被拦截时退回主线程）、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
 
 录制主页动图：打开 `index.html?record=1320,450,240,24&theme=dark`，调用 `window.__sky.frame(i)` 逐帧取 PNG（`tools/record.mjs`），再用 `tools/encode.py` 编码为无缝循环的 WebP。
 
