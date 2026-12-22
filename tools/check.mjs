@@ -2,13 +2,15 @@
 // Every script in src/ and tools/ must parse as an ES module. Each module in src/ is then
 // linked the way a browser links it, without running it: every import must name a file
 // that exists and an export that file provides, and bare specifiers fail, since the page
-// has no import map. Every local file index.html links to must exist. Runs in about a
-// second; tools/smoke.mjs is the full check in a real browser.
+// has no import map. Every local file index.html links to must exist, and the ?v= the
+// scripts are asked for under must be up to date. Runs in about a second; tools/smoke.mjs is
+// the full check in a real browser.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { outdated } from "./version.mjs";
 
 const self = fileURLToPath(import.meta.url);
 // Linking without running needs vm.SourceTextModule, which Node keeps behind a flag.
@@ -24,6 +26,7 @@ const fail = (file, what) => failures.push(`${rel(file)}: ${what}`);
 const list = (dir) => readdirSync(join(root, dir)).filter((f) => /\.m?js$/.test(f)).map((f) => join(root, dir, f));
 const src = list("src");
 const tools = list("tools");
+const target = (from, spec) => resolve(dirname(from), spec.split("?")[0]); // ./file.js?v=… is ./file.js
 const isRelative = (spec) => /^\.{1,2}\//.test(spec);
 
 // 1. Syntax. --input-type=module because a .js file here has no package.json saying it is
@@ -53,7 +56,7 @@ async function exportsOf(file) {
     try {
       const mod = make(file);
       await mod.link((spec, referrer) => {
-        const f = resolve(dirname(referrer.identifier), spec);
+        const f = target(referrer.identifier, spec);
         if (!isRelative(spec) || !existsSync(f) || syntaxError(f)) throw new Error("unresolved");
         return make(f);
       });
@@ -72,7 +75,7 @@ for (const file of src.filter((f) => !syntaxError(f))) {
   const mod = new vm.SourceTextModule(readFileSync(file, "utf8"), { identifier: file });
   try {
     await mod.link(async (spec) => {
-      const f = resolve(dirname(file), spec);
+      const f = target(file, spec);
       if (!isRelative(spec)) throw new Error(`imports "${spec}", which a browser cannot resolve without an import map`);
       if (!existsSync(f)) throw new Error(`imports ${spec}, which does not exist`);
       if (syntaxError(f)) throw src.includes(f) ? new Reported() : new Error(`imports ${spec}, which does not parse`);
@@ -91,7 +94,7 @@ for (const file of src.filter((f) => !syntaxError(f))) {
 const named = (file, pattern) => {
   for (const m of readFileSync(file, "utf8").matchAll(pattern)) {
     const spec = m[1] || m[2];
-    if (!existsSync(resolve(dirname(file), spec))) fail(file, `names ${spec}, which does not exist`);
+    if (!existsSync(target(file, spec))) fail(file, `names ${spec}, which does not exist`);
   }
 };
 for (const file of src) named(file, /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g);
@@ -105,6 +108,9 @@ for (const m of readFileSync(html, "utf8").matchAll(/\b(?:src|href)="([^"]*)"/g)
   if (!path || path.startsWith("//") || /^[a-z][\w+.-]*:/i.test(path)) continue;
   if (!existsSync(join(root, path))) fail(html, `links to ${path}, which does not exist`);
 }
+
+// 4. Scripts are asked for under the version of what is in src/ now (see tools/version.mjs).
+for (const [file] of outdated()) fail(file, "asks for scripts under an old ?v=, so visitors would get old and new files mixed: run node tools/version.mjs");
 
 for (const f of failures) console.log(`FAIL ${f}`);
 console.log(failures.length ? `\n${failures.length} problem(s)` : `ok: ${src.length + tools.length} scripts parse, src/ links, index.html links resolve`);

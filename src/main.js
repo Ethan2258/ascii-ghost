@@ -1,7 +1,7 @@
 // The page around the scene: theme toggle (in-scene palette blend synced with CSS), hash routing
 // with cross-fading views, and record mode. The scene itself runs in a worker (realm.js), except in
 // record mode, whose frame(i) hands back each picture at once.
-import { mountRealm } from "./realm.js";
+import { mountRealm } from "./realm.js?v=5978ab97";
 
 const canvas = document.getElementById("sky");
 const params = new URLSearchParams(location.search);
@@ -11,7 +11,7 @@ if (params.has("record")) {
   // ?record=1320,450,240,24[&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
   // with &embed it is drawn on GitHub's README background colour, with no backdrop of its own.
   const [width, height, frames, fps] = (params.get("record") || "").split(",").map(Number);
-  import("./scene.js").then(({ mount }) => {
+  import("./scene.js?v=5978ab97").then(({ mount }) => {
     const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, embed: params.has("embed") } });
     sky.setTheme(params.get("theme") === "light");
     window.__sky = sky;
@@ -40,7 +40,10 @@ if (params.has("record")) {
    *  again mid-way simply turns round from where it has got to. */
   function switchTheme() {
     const isLight = root.dataset.theme !== "light";
-    try { localStorage.setItem(THEME_KEY, isLight ? "light" : "dark"); } catch (e) {}
+    try { // choosing what the system uses anyway means following it again
+      if (isLight === prefersLight.matches) localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, isLight ? "light" : "dark");
+    } catch (e) {}
     applyTheme(isLight, true);
   }
 
@@ -63,7 +66,10 @@ if (params.has("record")) {
     requestAnimationFrame(() => sky.measure()); // measure immediately on the new active view
   }
   addEventListener("hashchange", route);
-  addEventListener("resize", () => requestAnimationFrame(() => sky.measure()));
+  let measuring = 0; // once a frame at most
+  const remeasure = () => { measuring ||= requestAnimationFrame(() => { measuring = 0; sky.measure(); }); };
+  addEventListener("resize", remeasure);
+  for (const list of document.querySelectorAll(".list")) list.addEventListener("scroll", remeasure, { passive: true });
   applyTheme(initialLight);
   route();
 }

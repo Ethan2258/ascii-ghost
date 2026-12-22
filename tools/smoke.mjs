@@ -80,16 +80,30 @@ try {
     }));
     check(routed.active === "projects" && routed.title.endsWith("projects"), `${at}: #/projects shows the project list`);
 
+    // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
+    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js")).glyphLayer());
+    await page.waitForFunction(async (gpu) => !gpu || (await window.ghostRealm.stats()).renderer === "webgl", gpu, { timeout: 5000 }).catch(() => {});
     const stats = await page.evaluate(() => window.ghostRealm.stats());
+    check(stats.renderer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${stats.renderer})`);
     check(Number.isFinite(stats.median), `${at}: frames are being stepped (median ${stats.median?.toFixed(2)} ms)`);
     check(errors.length === 0, `${at}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The worker stops waiting for the font after 3 s. When it does arrive, the scene must take it on.
+  {
+    const { page } = await open("./", { width: 1280, height: 800 }, 1, "**/*.woff2", 4000);
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker" && document.fonts.status === "loaded");
+    await page.waitForTimeout(1500);
+    const [late] = await Promise.all([usesFont(page.workers()[0]), page.setViewportSize({ width: 1270, height: 800 })]); // draws the kept layers again, in the same font size
+    check(late, "the worker: a font that comes after 4 s is still used");
     await page.close();
   }
 
   // The worker cannot start: the page draws the same scene itself. (The blocked request is the one
   // console error expected here.)
   {
-    const { page, errors } = await open("./", { width: 1280, height: 800 }, 1, "**/realm-worker.js");
+    const { page, errors } = await open("./", { width: 1280, height: 800 }, 1, "**/realm-worker.js*");
     await page.waitForFunction(() => window.ghostRealm?.thread === "page", null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1200);
     const { thread, median } = await page.evaluate(async () => ({ thread: window.ghostRealm.thread, median: (await window.ghostRealm.stats()).median }));
@@ -151,6 +165,266 @@ try {
     check(fps > 0 && fps <= 24, `embed: fps 20 draws at most ~20 frames a second (${fps})`);
     check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
+  }
+
+  // Changing size clears a canvas. With a low fps cap the next drawn frame can be far off, so the
+  // scene must repaint at once: no display frame may show the canvas empty.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const blank = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, { fps: 2 });
+      await new Promise((r) => setTimeout(r, 700));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      let empty = 0, until = performance.now() + 450;
+      canvas.style.width = "400px";
+      while (performance.now() < until) {
+        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r)); // after this frame's own drawing
+        if (ctx.getImageData(5, 5, 1, 1).data[3] === 0) empty++;
+      }
+      const width = canvas.width;
+      sky.destroy();
+      return { empty, width };
+    });
+    check(blank.width === 400 && blank.empty === 0, `embed: resizing under an fps cap never shows an empty canvas (${blank.empty} empty frames)`);
+    check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // destroy() in the middle of a theme switch: the switch settles and nothing is drawn afterwards.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, { theme: "dark" });
+      await new Promise((r) => setTimeout(r, 400));
+      let settled = false;
+      sky.setTheme(true, { duration: 200 }).then(() => { settled = true; });
+      await new Promise((r) => setTimeout(r, 60));
+      sky.destroy();
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "#123456"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await new Promise((r) => setTimeout(r, 600));
+      const px = ctx.getImageData(10, 10, 1, 1).data;
+      return { settled, still: px[0] === 0x12 && px[1] === 0x34 && px[2] === 0x56 };
+    });
+    check(r.settled, "embed: destroy() during a theme switch settles its promise");
+    check(r.still, "embed: destroy() during a theme switch stops the drawing");
+    check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The project list scrolls inside the page: the ghosts must fade under the text where it is now.
+  {
+    const { page } = await open("./#/projects", { width: 390, height: 500 });
+    await page.waitForFunction(() => window.ghostRealm);
+    await page.waitForTimeout(300);
+    const n = await page.evaluate(async () => {
+      const list = document.querySelector(".list"), seen = [];
+      const rect = Range.prototype.getClientRects;
+      Range.prototype.getClientRects = function () { seen.push(list.scrollTop); return rect.call(this); };
+      list.scrollTop = 120;
+      await new Promise((r) => setTimeout(r, 200));
+      Range.prototype.getClientRects = rect;
+      return seen.filter((y) => y > 0).length;
+    });
+    check(n > 0, "390px: scrolling the project list re-reads where the text is");
+    await page.close();
+  }
+
+  // Choosing by hand what the system prefers goes back to following the system.
+  {
+    const { page } = await open("./", { width: 800, height: 600 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => window.ghostRealm);
+    const r = await page.evaluate(() => {
+      const button = document.querySelector("nav button"), seen = [];
+      for (let i = 0; i < 2; i++) { button.click(); seen.push(`${document.documentElement.dataset.theme}/${localStorage.getItem("theme")}`); }
+      return seen.join(" ");
+    });
+    check(r === "light/light dark/null", `the theme button can return to following the system (${r})`);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForTimeout(700);
+    check((await page.evaluate(() => document.documentElement.dataset.theme)) === "light", "and then follows it when it changes");
+    await page.close();
+  }
+
+  // The same ghosts at 60 and at 165 steps a second: how far the shoulders swing from the head's
+  // axis must not depend on the display's refresh rate.
+  {
+    const { page } = await open("./?record=1,1,1,1", { width: 900, height: 600 });
+    const bend = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const measure = (hz) => {
+        let s = 11;
+        const random = Math.random;
+        Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        const canvas = document.createElement("canvas");
+        canvas.style.cssText = "position:fixed;left:0;top:0;width:900px;height:600px;display:block";
+        document.body.append(canvas);
+        const sky = mount(canvas, {});
+        let sum = 0, n = 0;
+        for (let i = 0; i < 160; i++) {
+          sky.simulate(0.25, 1 / hz);
+          for (const g of sky.debug()) if (Number.isFinite(g.bend)) { sum += Math.abs(g.bend); n++; }
+        }
+        sky.destroy(); canvas.remove(); Math.random = random;
+        return n ? sum / n : NaN;
+      };
+      return { a: measure(60), b: measure(165) };
+    });
+    const ratio = bend.a / bend.b;
+    check(ratio > 0.8 && ratio < 1.25, `the body moves alike at 60 and 165 Hz (mean bend ${bend.a.toFixed(3)} and ${bend.b.toFixed(3)} rad)`);
+    await page.close();
+  }
+
+  // With a GPU the glyphs are drawn by WebGL in one call; without one, by fillText. Same picture.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 900, height: 600 }, 1.25);
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      await document.fonts.load('600 11px "Geist Mono"');
+      const shot = async (gpu, light) => {
+        let s = 5;
+        const random = Math.random;
+        Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        const raf = window.requestAnimationFrame;
+        window.requestAnimationFrame = () => 0; // only simulate() moves it
+        const canvas = document.createElement("canvas");
+        canvas.style.cssText = "position:fixed;left:0;top:0;width:900px;height:600px;display:block";
+        document.body.append(canvas);
+        const sky = mount(canvas, { gpu, theme: light ? "light" : "dark" });
+        sky.warm(light);
+        for (let i = 0; gpu && i < 40 && sky.stats().renderer !== "webgl"; i++) await new Promise((r) => setTimeout(r, 100)); // made once the page has settled
+        sky.simulate(6);
+        const by = sky.stats().renderer;
+        const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        sky.destroy(); canvas.remove();
+        window.requestAnimationFrame = raf; Math.random = random;
+        return { by, data };
+      };
+      const out = [];
+      for (const light of [false, true]) {
+        const a = await shot(true, light), b = await shot(false, light);
+        let sum = 0, big = 0;
+        for (let i = 0; i < a.data.length; i++) { const d = Math.abs(a.data[i] - b.data[i]); sum += d; if (d > 24) big++; }
+        out.push({ by: [a.by, b.by], mean: sum / a.data.length, big: big / a.data.length });
+      }
+      return out;
+    });
+    for (const [i, name] of ["dark", "light"].entries()) {
+      const { by, mean, big } = r[i];
+      check(by[1] === "2d" && (by[0] === "webgl" || by[0] === "2d"), `glyphs, ${name}: gpu: false draws with fillText (${by})`);
+      check(mean < 0.6 && big < 0.002, `glyphs, ${name}: ${by[0]} and 2d agree (mean ${mean.toFixed(3)}/255, ${(big * 100).toFixed(3)}% off by more than 24)`);
+    }
+    check(errors.length === 0, `glyphs: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // A page so busy that the browser never calls it idle must still get its WebGL layer: that is where
+  // it is needed most.
+  {
+    const { page } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const idle = window.requestIdleCallback, getContext = HTMLCanvasElement.prototype.getContext;
+      window.requestIdleCallback = (f, o) => (o && o.timeout ? setTimeout(f, o.timeout) : 0);
+      let asked = false;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...a) { if (kind === "webgl2") asked = true; return getContext.call(this, kind, ...a); };
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, {});
+      for (let i = 0; i < 50 && !asked; i++) await new Promise((r) => setTimeout(r, 100));
+      sky.destroy(); canvas.remove();
+      window.requestIdleCallback = idle; HTMLCanvasElement.prototype.getContext = getContext;
+      return { asked, chromium: !!navigator.userAgentData };
+    });
+    check(r.asked || !r.chromium, "a page that is never idle still sets up the WebGL layer");
+    await page.close();
+  }
+
+  // The layers drawn with the page's font are drawn again when it arrives after the scene was mounted,
+  // and when the GPU has lost them.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      let paints = 0;
+      const createPattern = CanvasRenderingContext2D.prototype.createPattern; // once for each static layer painted
+      CanvasRenderingContext2D.prototype.createPattern = function (...a) { paints++; return createPattern.apply(this, a); };
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, {});
+      await new Promise((r) => setTimeout(r, 2500));
+      const settled = paints;
+      const face = new FontFace("Geist Mono", "url(./fonts/geist-mono-latin-400-normal.woff2)", { weight: "600" });
+      document.fonts.add(face); await face.load();
+      await new Promise((r) => setTimeout(r, 1500));
+      const font = paints - settled;
+      canvas.dispatchEvent(new Event("contextrestored"));
+      await new Promise((r) => setTimeout(r, 1500));
+      const lost = paints - settled - font;
+      // a script may load the font first and add it to the page afterwards: no event tells of that
+      const other = await new FontFace("Geist Mono", "url(./fonts/geist-mono-latin-400-normal.woff2)", { weight: "500" }).load();
+      const before = paints;
+      document.fonts.add(other);
+      await new Promise((r) => setTimeout(r, 2500));
+      const added = paints - before;
+      sky.destroy(); canvas.remove(); CanvasRenderingContext2D.prototype.createPattern = createPattern;
+      return { settled, font, lost, added };
+    });
+    check(r.settled > 0 && r.font > 0, `the page's font arriving late repaints the static layers (${r.font})`);
+    check(r.added > 0, `so does the font added once it is loaded (${r.added})`);
+    check(r.lost > 0, `a restored canvas repaints the static layers (${r.lost})`);
+    check(errors.length === 0, `late font: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // Mounted while hidden, the canvas has no size yet: every method must bear it.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:none";
+      document.body.append(canvas);
+      const sky = mount(canvas, {}), threw = [];
+      for (const [name, f] of Object.entries({ redraw: () => sky.redraw(), simulate: () => sky.simulate(0.1), measure: () => sky.measure(), warm: () => sky.warm(true), setTheme: () => sky.setTheme(true, { duration: 100 }), debug: () => sky.debug(), stats: () => sky.stats() })) {
+        try { f(); } catch (e) { threw.push(name); }
+      }
+      canvas.style.display = "block";
+      await new Promise((r) => setTimeout(r, 600));
+      const width = canvas.width;
+      sky.destroy(); canvas.remove();
+      return { threw, width };
+    });
+    check(r.threw.length === 0 && r.width === 320, `embed: mounted without a size, nothing throws (${r.threw.join(", ") || "ok"})`);
+    check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The same frame recorded twice is the same picture.
+  {
+    const shots = [];
+    for (let i = 0; i < 2; i++) {
+      const { page } = await open("./?record=320,120,8,24&theme=dark", { width: 320, height: 120 });
+      await page.waitForFunction(() => window.__sky);
+      shots.push(await page.evaluate(async () => { await document.fonts.ready; return window.__sky.frame(3); }));
+      await page.close();
+    }
+    check(shots[0] === shots[1], "record: the same frame comes out the same each time");
   }
 
   // Record mode: tools/record.mjs takes frames 0..n-1 in order. They must differ from one another,
