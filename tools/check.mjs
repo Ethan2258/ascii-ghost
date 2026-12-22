@@ -85,16 +85,17 @@ for (const file of src.filter((f) => !syntaxError(f))) {
   }
 }
 
-// Dynamic imports in src/, and static ones in tools/ (whose packages are not installed
-// here): the files they name must exist. A dynamic import in tools/ runs inside the page,
-// relative to the page's URL, so it is not checked.
+// Dynamic imports and new URL("./file", import.meta.url) in src/, and static imports in tools/
+// (whose packages are not installed here): the files they name must exist. A dynamic import in
+// tools/ runs inside the page, relative to the page's URL, so it is not checked.
 const named = (file, pattern) => {
   for (const m of readFileSync(file, "utf8").matchAll(pattern)) {
     const spec = m[1] || m[2];
-    if (!existsSync(resolve(dirname(file), spec))) fail(file, `imports ${spec}, which does not exist`);
+    if (!existsSync(resolve(dirname(file), spec))) fail(file, `names ${spec}, which does not exist`);
   }
 };
 for (const file of src) named(file, /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g);
+for (const file of src) named(file, /\bnew\s+URL\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)/g);
 for (const file of tools) named(file, /^\s*(?:import\s*["'](\.{1,2}\/[^"']+)["']|(?:import|export)\b[^"'()]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["'])/gm);
 
 // 3. Local files index.html links to.

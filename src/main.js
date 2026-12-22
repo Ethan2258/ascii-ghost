@@ -1,6 +1,7 @@
 // The page around the scene: theme toggle (in-scene palette blend synced with CSS), hash routing
-// with cross-fading views, and record mode.
-import { mount } from "./scene.js";
+// with cross-fading views, and record mode. The scene itself runs in a worker (realm.js), except in
+// record mode, whose frame(i) hands back each picture at once.
+import { mountRealm } from "./realm.js";
 
 const canvas = document.getElementById("sky");
 const params = new URLSearchParams(location.search);
@@ -10,9 +11,11 @@ if (params.has("record")) {
   // ?record=1320,450,240,24[&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
   // with &embed it is drawn on GitHub's README background colour, with no backdrop of its own.
   const [width, height, frames, fps] = (params.get("record") || "").split(",").map(Number);
-  const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, embed: params.has("embed") } });
-  sky.setTheme(params.get("theme") === "light");
-  window.__sky = sky;
+  import("./scene.js").then(({ mount }) => {
+    const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, embed: params.has("embed") } });
+    sky.setTheme(params.get("theme") === "light");
+    window.__sky = sky;
+  });
 } else {
   const THEME_KEY = "theme";
   const themeButton = document.querySelector("nav button");
@@ -21,7 +24,7 @@ if (params.has("record")) {
   const storedTheme = () => { try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; } };
 
   const initialLight = storedTheme() ? storedTheme() === "light" : prefersLight.matches;
-  const sky = mount(canvas, { theme: initialLight ? "light" : "dark" });
+  const sky = mountRealm(canvas, { theme: initialLight ? "light" : "dark" });
   window.ghostRealm = sky;
 
   const THEME_FADE = 560; // ms; index.html's --theme-fade matches it
