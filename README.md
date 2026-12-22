@@ -51,7 +51,7 @@ python -m http.server 8899
 
 快速检查：`node tools/check.mjs`。它不开浏览器，一秒内确认脚本语法、模块之间的导入导出和 `index.html` 链接的文件都对得上。改完先跑它。
 
-改了 `src/` 就运行 `node tools/version.mjs`，它更新脚本地址里的 `?v=`。浏览器和 Cloudflare 会把脚本缓存几小时，版本号让访客拿到的要么全是旧文件，要么全是新文件。忘了运行时，快速检查会报错。
+改了 `src/` 就运行 `node tools/version.mjs`，它更新脚本地址里的 `?v=`。浏览器和 Cloudflare 会把脚本缓存几小时，版本号让访客拿到的要么全是旧文件，要么全是新文件。忘了运行时，快速检查会报错。部署时先把全部文件传到旁边的目录，再整目录一次替换；逐个覆盖会让 Cloudflare 把旧内容缓存在新地址下。
 
 完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来（在 worker 里，用对字体；worker 被拦截时退回主线程）、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、改尺寸不闪空白、WebGL 和 `fillText` 画出的字符一致、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
 
