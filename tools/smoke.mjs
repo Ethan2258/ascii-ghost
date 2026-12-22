@@ -90,6 +90,16 @@ try {
     await page.close();
   }
 
+  // The worker stops waiting for the font after 3 s. When it does arrive, the scene must take it on.
+  {
+    const { page } = await open("./", { width: 1280, height: 800 }, 1, "**/*.woff2", 4000);
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker" && document.fonts.status === "loaded");
+    await page.waitForTimeout(1500);
+    const [late] = await Promise.all([usesFont(page.workers()[0]), page.setViewportSize({ width: 1270, height: 800 })]); // draws the kept layers again, in the same font size
+    check(late, "the worker: a font that comes after 4 s is still used");
+    await page.close();
+  }
+
   // The worker cannot start: the page draws the same scene itself. (The blocked request is the one
   // console error expected here.)
   {
