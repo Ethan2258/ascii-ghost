@@ -12,15 +12,19 @@
 // leftTree: false leaves out the small tree at the left, for a page whose text
 // runs down that side. fps caps the frames drawn a second (absent or 0: every
 // display frame); maxDpr caps the pixel density drawn at (default 2), as a number
-// or a function read on each resize, e.g. 1 on phones.
+// or a function read on each resize, e.g. 1 on phones. gpu: false draws the
+// characters with fillText even where WebGL would do (see glyphs.js).
 //   mount(canvas, { record: { width, height, frames, fps } })     deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
 import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js";
-import { wraithAt } from "./wraith.js";
+import { wraithAt, poseWraith } from "./wraith.js";
+import { glyphLayer } from "./glyphs.js";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
+const FOG_EVERY = 1 / 12, BANDS = 8; // seconds for the slow fog to be worked out once over, a band of rows at a time
+const TILE_X = 8, TILE_Y = 6; // cells per tile, for drawing the glow only where there is some
 
 // Dark: a black night, pale glowing ghosts. Light: an overcast grey dusk, white ghosts with
 // dark hollow faces. Each has a variant for the README recording, drawn on GitHub's own page
@@ -40,7 +44,7 @@ const THEMES = {
   light: {
     key: "light",
     page: [184, 191, 189], skyTop: [118, 128, 127], sky: [226, 231, 228], edge: [26, 32, 31, 0.5],
-    fog: [236, 241, 238], ground: [26, 31, 31], groundEdge: [92, 102, 100], noGroundFog: true, smoothGround: true, mistAbove: true,
+    fog: [236, 241, 238], ground: [26, 31, 31], groundEdge: [92, 102, 100], smoothGround: true, mistAbove: true,
     // dark smoke, the page glowing through its hollow face
     ghostLo: [56, 64, 64], ghostHi: [8, 11, 11], glow: [78, 88, 88], glowA: 0.34, blend: "source-over", // a soft body of smoke under the glyphs
     socket: [238, 243, 240], ripple: [24, 30, 30], mist: [242, 246, 244, 0.6], whisper: [40, 48, 47],
@@ -72,15 +76,14 @@ for (const t of [THEMES.dark, THEMES.light, THEMES.dark.embed, THEMES.light.embe
     t.cssN.push([...mixRgb(t.ghostLo, t.ghostHi, Math.pow(k, 0.75)), alpha]);
   }
   for (let i = 0; i < FL; i++) t.cssN.push([...t.fog, 0.04 + (i / (FL - 1)) * 0.5]);
-  t.cssN.push(t.socket ? [...t.socket, 0.92] : [0, 0, 0, 0]);
-  t.css = t.cssN.map((c) => rgba(c, c[3]));
+  t.cssN.push([...t.socket, 0.92]);
 }
 const SOCKET = GL + FL;
 
 // A theme part-way to another: every colour blended, so a theme switch can play inside the scene
 // itself (the ghosts drift on, nothing is snapshotted or masked). Reuses one object per frame.
-const MIX_KEYS = ["sky", "fog", "ground", "groundEdge", "ghostLo", "ghostHi", "glow", "mist", "socket", "ripple", "flashC", "whisper"];
-const mixPal = { css: [], key: "mix" };
+const MIX_KEYS = ["sky", "fog", "ground", "groundEdge", "ghostLo", "ghostHi", "glow", "mist", "socket", "ripple", "flashC", "whisper", "edge"];
+const mixPal = { cssN: THEMES.dark.cssN.map(() => [0, 0, 0, 0]), key: "mix" };
 function blendThemes(A, B, k) {
   const m = mixPal;
   for (const key of MIX_KEYS) {
@@ -91,12 +94,11 @@ function blendThemes(A, B, k) {
   }
   m.glowA = A.glowA + (B.glowA - A.glowA) * k;
   m.mistAbove = (A.mistAbove ? 1 : 0) * (1 - k) + (B.mistAbove ? 1 : 0) * k;
-  m.noGroundFog = k < 0.5 ? A.noGroundFog : B.noGroundFog;
-  m.ink = false;
   for (let i = 0; i < A.cssN.length; i++) {
-    const a = A.cssN[i], b = B.cssN[i];
-    m.css[i] = `rgba(${(a[0] + (b[0] - a[0]) * k) | 0},${(a[1] + (b[1] - a[1]) * k) | 0},${(a[2] + (b[2] - a[2]) * k) | 0},${+(a[3] + (b[3] - a[3]) * k).toFixed(3)})`;
+    const a = A.cssN[i], b = B.cssN[i], o = m.cssN[i];
+    for (let n = 0; n < 4; n++) o[n] = a[n] + (b[n] - a[n]) * k;
   }
+  m.css = null;
   m.from = A; m.to = B; m.k = k;
   return m;
 }
@@ -116,6 +118,8 @@ export function mount(canvas, opts = {}) {
 
   let W = 0, H = 0, S = 0, dpr = 1, cw = 9, ch = 12, cols = 0, rows = 0, horizon = 0;
   let dens, trail, hole, ground, hillRow, avoid, gcols = 0, grows = 0, fogGrid;
+  let shade, shadeGrid; // how far into the darkened edges each cell is, 0..255, and each fog point, 0..1
+  let lowRow, lowGrid, hillFade, fogHash, fogCell, mistGrid; // worked out once per size, or with the fog
   let opB, opK, opC, counts, starts, order;
   let ghosts = [];
   const ripples = [];
@@ -125,6 +129,7 @@ export function mount(canvas, opts = {}) {
   const ptr = { x: -1e5, y: -1e5, lastMove: -1e9, light: 0 };
   let time = 0, flash = 0, nextFlash = 20 + Math.random() * 20;
   let caches = {};
+  let dead = false; // destroy() was called
   const fogC = document.createElement("canvas"); // one pixel per fog node, scaled up smooth
   const fctx = fogC.getContext("2d", { willReadFrequently: true }); // CPU canvas: putImageData every frame is ~0.1 ms here vs ~9 ms on a GPU canvas
   let fogImg = null;
@@ -137,12 +142,22 @@ export function mount(canvas, opts = {}) {
   const UP = 3;
   const fogU = document.createElement("canvas"), fuctx = fogU.getContext("2d");
   const glowU = document.createElement("canvas"), guctx = glowU.getContext("2d");
-  function smoothUp(src, dst, x) {
+  function smoothUp(src, dst, x, only) {
+    x.save();
+    if (only) { x.beginPath(); only(x); x.clip(); }
     x.globalCompositeOperation = "copy";
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
     x.drawImage(src, 0, 0, dst.width, dst.height);
+    x.restore();
     return dst;
   }
+  // Behind everything: the static sky with the mist already on it, kept between frames and repainted
+  // a band at a time as the fog is worked out. Each band is a canvas of its own, because changing a
+  // canvas that has just been drawn copies all of it. One set for the theme in use; during a switch, two.
+  let backs = {}, bands = []; // bands: { from, to (fog rows), y, h (device pixels) }
+  let fogBand = -1, fogDue = 0; // the next band to work out (-1: all of them), and bands owed
+  let tileCols = 0, tileRows = 0, tiles; // where the glow is, in coarse tiles
+  let layer = null, layerFor = null, layerSlow = 0; // the WebGL glyph layer, once it is set up
 
   // --------------------------------------------------------------- layout
 
@@ -166,6 +181,24 @@ export function mount(canvas, opts = {}) {
     glowImg = gctx.createImageData(cols, rows);
     fogU.width = gcols * UP; fogU.height = grows * UP;
     glowU.width = cols * UP; glowU.height = rows * UP;
+    lowRow = Float64Array.from({ length: rows }, (_, j) => lowFog(j));
+    lowGrid = Float64Array.from({ length: grows }, (_, gj) => 0.12 + 0.88 * lowFog(gj * 2));
+    hillFade = Float64Array.from({ length: grows }, (_, gj) => smoothstep(horizon - ch, horizon + ch * 2, gj * 2 * ch));
+    fogHash = Float64Array.from({ length: n }, (_, k) => hash3(k % cols, (k / cols) | 0, 17));
+    // Live, the darkened edges are painted into the backdrop, and whatever is drawn on that takes on
+    // their tint by itself: the same picture without a last full-screen layer. Recording keeps the layer.
+    shade = Uint8Array.from({ length: n }, (_, k) => (rec ? 0 : 255 * edgeAt(((k % cols) + 0.5) * cw, (((k / cols) | 0) + 0.5) * ch)));
+    shadeGrid = Float64Array.from({ length: gcols * grows }, (_, q) => (rec ? 0 : edgeAt((q % gcols) * 2 * cw, ((q / gcols) | 0) * 2 * ch)));
+    fogCell = new Float64Array(n); mistGrid = new Float64Array(gcols * grows);
+    fogBand = -1; fogDue = 0;
+    dropBacks();
+    const edge = (row) => (row >= grows ? canvas.height : row ? clamp(Math.round((2 * row - 1) * ch * dpr), 0, canvas.height) : 0);
+    bands = Array.from({ length: BANDS }, (_, b) => {
+      const from = Math.floor((grows * b) / BANDS), to = Math.floor((grows * (b + 1)) / BANDS);
+      return { from, to, y: edge(from), h: edge(to) - edge(from) };
+    });
+    tileCols = Math.ceil(cols / TILE_X); tileRows = Math.ceil(rows / TILE_Y); tiles = new Uint8Array(tileCols * tileRows);
+    layerFor = null;
     buildGround();
     caches = {};
     prewarm();
@@ -182,19 +215,13 @@ export function mount(canvas, opts = {}) {
 
   /** Graves, crosses and a dead tree on a low rise, drawn once and read back per cell. */
   const hill = (x) => horizon + Math.sin(x / W * 5.1 + 1.3) * S * 0.018 + Math.sin(x / W * 13.7) * S * 0.008;
-  let groundHi = null; // the same silhouette at full resolution, for themes that draw it smooth
 
   function buildGround() {
     const m = document.createElement("canvas");
     m.width = cols; m.height = rows;
-    const g = m.getContext("2d");
+    const g = m.getContext("2d", { willReadFrequently: true }); // read back at once: no round trip to the GPU
     g.scale(1 / cw, 1 / ch);
     paintGround(g);
-    groundHi = document.createElement("canvas");
-    groundHi.width = canvas.width; groundHi.height = canvas.height;
-    const gh = groundHi.getContext("2d");
-    gh.scale(dpr, dpr);
-    paintGround(gh);
     const a = g.getImageData(0, 0, cols, rows).data;
     ground = new Float32Array(cols * rows);
     for (let k = 0; k < ground.length; k++) ground[k] = a[k * 4 + 3] / 255;
@@ -254,6 +281,11 @@ export function mount(canvas, opts = {}) {
     }
   }
 
+  /** The vignette: 0 in the middle, 1 in the far corners. */
+  const edgeAt = (x, y) => clamp((Math.hypot(x - W / 2, y - H * 0.45) - S * 0.3) / (Math.hypot(W, H) * 0.62 - S * 0.3), 0, 1);
+  /** A colour as it looks under the vignette, s (0..1) of the way into it. */
+  const tint = (c, pal, s) => { const a = s * pal.edge[3]; return [c[0] + (pal.edge[0] - c[0]) * a, c[1] + (pal.edge[1] - c[1]) * a, c[2] + (pal.edge[2] - c[2]) * a]; };
+
   function font() { return `600 ${Math.round(ch * 0.8)}px "Geist Mono", ui-monospace, Consolas, Menlo, monospace`; }
 
   /** Sky, graves and the vignette never move: paint them once per theme. */
@@ -280,17 +312,38 @@ export function mount(canvas, opts = {}) {
     x.restore();
   }
 
-  /** Paint both themes' static layers while the page is idle, so the first theme switch never stalls. */
+  /** While the page is idle, one thing at a time: both themes' static layers, one half-blended frame off
+   *  screen, so the first theme switch meets nothing new, and the glyph layer. */
+  let warming = 0;
   function prewarm() {
-    if (embed) return;
-    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    idle(() => cache(THEMES.dark));
-    idle(() => cache(THEMES.light));
-    idle(() => { // and one half-blended frame, off screen, so the first switch meets nothing new
-      if (!dens || fade) return;
+    if (rec) return;
+    const run = ++warming, idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+    const jobs = [() => cache(THEMES[P.key]), () => cache(THEMES[P.key === "dark" ? "light" : "dark"]), () => {
+      if (fade) return;
       const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height;
       paintTheme(c.getContext("2d"), blendThemes(THEMES.dark, THEMES.light, 0.5), time);
-    });
+      c.width = c.height = 0;
+    }];
+    if (layer) jobs.unshift(setLayer);
+    else { // Making a WebGL context waits for all the GPU has queued, up to 0.4 s in a page's first moments: later
+      const step = (job, ms) => setTimeout(() => { if (run === warming && !dead) fade ? step(job, 300) : idle(job); }, ms);
+      step(() => { makeLayer(); step(setLayer, 250); }, 1200); // its shaders compile in between
+    }
+    const next = () => { if (dead || run !== warming || !jobs.length) return; jobs.shift()(); idle(next); };
+    idle(next);
+  }
+
+  function makeLayer() { if (!rec && !dead && opts.gpu !== false) layer ??= glyphLayer() || false; }
+
+  /** The WebGL glyph layer, laid out for this size and font. */
+  function setLayer() {
+    if (dead || !dens) return;
+    const key = `${canvas.width}x${canvas.height}@${dpr}`;
+    if (layerFor === key || layerSlow > 4) return;
+    makeLayer();
+    if (!layer) return;
+    layer.setup({ width: canvas.width, height: canvas.height, dpr, cols, rows, cw, ch, font: font(), chars: CHARS });
+    layerFor = key;
   }
 
   function cache(pal) {
@@ -308,18 +361,19 @@ export function mount(canvas, opts = {}) {
     sky.addColorStop(0, rgba(pal.sky, 0)); sky.addColorStop(1, rgba(pal.sky, 1));
     b.fillStyle = sky; b.fillRect(0, horizon - S * 0.55, W, S * 0.6);
     b.font = font(); b.textAlign = "center"; b.textBaseline = "middle";
-    if (pal.smoothGround && groundHi) {
+    if (pal.smoothGround) { // the same silhouette at full resolution
       const [tc, t] = mk();
+      paintGround(t);
       t.setTransform(1, 0, 0, 1, 0, 0);
-      t.fillStyle = rgba(pal.ground); t.fillRect(0, 0, tc.width, tc.height);
-      t.globalCompositeOperation = "destination-in"; t.drawImage(groundHi, 0, 0);
+      t.globalCompositeOperation = "source-in"; t.fillStyle = rgba(pal.ground); t.fillRect(0, 0, tc.width, tc.height);
       b.save(); b.setTransform(1, 0, 0, 1, 0, 0); b.drawImage(tc, 0, 0); b.restore();
+      tc.width = tc.height = 0;
     }
     for (let k = 0; k < ground.length; k++) {
       const gd = ground[k];
       if (gd < 0.15) continue;
       const i = k % cols, j = (k / cols) | 0;
-      if (pal.ink || pal.glyphGround) {
+      if (pal.glyphGround) {
         const fade = 1 - smoothstep(0, 5, j - hillRow[i]);
         if (fade < 0.03) continue;
         const edge = gd < 0.75, h = hash3(i, j, 4);
@@ -356,7 +410,10 @@ export function mount(canvas, opts = {}) {
       v.fillStyle = top; v.fillRect(0, 0, W, H * 0.2);
     }
     if (!embed) { dither(bg); dither(vg); } // grain on the README would show GitHub's flat colour as a frame
-    return (caches[key] = { bg, vg });
+    if (rec) return (caches[key] = { bg, vg });
+    b.setTransform(1, 0, 0, 1, 0, 0); b.drawImage(vg, 0, 0);
+    vg.width = vg.height = 0;
+    return (caches[key] = { bg });
   }
 
   // Three kinds, all unmistakably ghosts: wraiths with arms, small quick ones, and big faint
@@ -747,14 +804,39 @@ export function mount(canvas, opts = {}) {
     return fbm(x * 1.4 + q * 1.5 - t * 0.02, y * 2.6 + q, seed + 9, 3);
   }
 
-  function computeFog(t) {
+  /** Work out rows [from, to) of the fog, and what follows from them alone: the mist, and how thick
+   *  the fog characters are in each cell (-1 on the ground, where there are none). */
+  function computeFog(t, from = 0, to = grows) {
     const w = loopT ? t / loopT : 0;
     const norm = loopT ? 1 / Math.sqrt((1 - w) ** 2 + w * w) : 1;
-    for (let gj = 0; gj < grows; gj++) for (let gi = 0; gi < gcols; gi++) {
-      const px = gi * 2 * cw, py = gj * 2 * ch;
+    for (let gj = from; gj < to; gj++) for (let gi = 0; gi < gcols; gi++) {
+      const px = gi * 2 * cw, py = gj * 2 * ch, q = gj * gcols + gi;
       let d = fogField(px, py, t);
       if (loopT) d = 0.5 + ((1 - w) * d + w * fogField(px, py, t - loopT) - 0.5) * norm;
-      fogGrid[gj * gcols + gi] = d;
+      fogGrid[q] = d;
+      mistGrid[q] = smoothstep(0.4, 0.78, fogGrid[q]) * lowGrid[gj];
+    }
+    for (let j = Math.max(0, (from - 1) * 2), j1 = Math.min(rows, to * 2); j < j1; j++) {
+      const fy = j / 2, fyi = fy | 0, ffy = fy - fyi, thick = 0.35 + 0.65 * lowRow[j];
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        if (ground[k] > 0.15) { fogCell[k] = -1; continue; }
+        const fx = i / 2, fxi = fx | 0, ffx = fx - fxi, q = fyi * gcols + fxi;
+        const raw = lerp(lerp(fogGrid[q], fogGrid[q + 1], ffx), lerp(fogGrid[q + gcols], fogGrid[q + gcols + 1], ffx), ffy);
+        fogCell[k] = smoothstep(0.48, 0.76, raw) * thick;
+      }
+    }
+  }
+
+  /** The fog creeps, so it is worked out a band of rows at a time, all of it every FOG_EVERY seconds:
+   *  the same small cost on every frame. The kept backdrop is repainted for the same band. */
+  function rollFog(t, dt) {
+    if (fogBand < 0) { computeFog(t); fogBand = 0; fogDue = 0; dropBacks(); return; }
+    fogDue = Math.min(BANDS, fogDue + (BANDS * dt) / FOG_EVERY);
+    for (; fogDue >= 1; fogDue--, fogBand = (fogBand + 1) % BANDS) {
+      const { from, to } = bands[fogBand];
+      computeFog(t, from, to);
+      for (const key in backs) paintBand(THEMES[key], fogBand);
     }
   }
 
@@ -764,7 +846,7 @@ export function mount(canvas, opts = {}) {
 
   // The shroud hangs from a spine of 12 links, like a rope: the head drags it, gravity pulls it
   // down, so it trails along the path just travelled and swings out on every turn.
-  const segVx = new Float32Array(SPINE), segVy = new Float32Array(SPINE), segInv = new Float32Array(SPINE), segLenInv = new Float32Array(SPINE), widthAt = new Float32Array(SPINE + 1);
+  const segVx = new Float32Array(SPINE), segVy = new Float32Array(SPINE), segInv = new Float32Array(SPINE), segLenInv = new Float32Array(SPINE), widthAt = new Float32Array(SPINE + 1), nearLinks = new Uint8Array(SPINE);
   function updateSpine(g, dt) {
     const r = radius(g), seg = r * 0.52 * g.K.tail;
     const bob = Math.sin(g.wave * 0.5 + g.ph2) * r * 0.16;
@@ -783,6 +865,7 @@ export function mount(canvas, opts = {}) {
     if (!g.spine) { g.spine = []; for (let i = 0; i < SPINE; i++) g.spine.push([nx, ny + i * seg]); }
     const sp = g.spine;
     sp[0][0] = nx; sp[0][1] = ny;
+    const steps = rec ? 1 : dt * 165; // the pull below was tuned at 165 frames a second; same pull at any rate
     for (let i = 1; i < SPINE; i++) {
       const p = sp[i], q = sp[i - 1], f = i / SPINE;
       p[1] += (1.7 + 1.1 * f) * r * dt; // gravity: the cloth hangs and only sweeps back so far, never streams flat
@@ -792,7 +875,7 @@ export function mount(canvas, opts = {}) {
       const wv = Math.sin(g.wave * 1.25 - i * 0.62 + g.ph) * amp * dt;
       p[0] += (ux / ul) * wv; p[1] += (uy / ul) * wv;
       if (i < 4) { // the shoulders carry on along the head's axis before the cloth swings free
-        const k = 0.3 * (1 - i / 4);
+        const k = 1 - Math.pow(1 - 0.3 * (1 - i / 4), steps);
         p[0] += (q[0] + ax * seg - p[0]) * k; p[1] += (q[1] + ay * seg - p[1]) * k;
       }
       const dx = p[0] - q[0], dy = p[1] - q[1], d = Math.hypot(dx, dy) || 1;
@@ -805,12 +888,12 @@ export function mount(canvas, opts = {}) {
     if (!sp) return;
     const bob = Math.sin(g.wave * 0.5 + g.ph2) * r * 0.16;
     const hx = g.x, hy = g.y + bob;
-    const pose = {
-      lean: 0, wave: g.wave, gape: g.gape, reach: g.reach,
+    const pose = poseWraith({
+      wave: g.wave, gape: g.gape, reach: g.reach,
       eye: Math.max(0.08, 1 - g.blink), lookX: g.lookX, lookY: g.lookY,
       face: K.face ? g.face : false, slim: K.slim * (g.girth || 1) * (1 - 0.1 * Math.max(0, g.stretch || 0)), asym: g.asym,
       hood: g.hood ?? 0.06, stretch: g.stretch || 0,
-    };
+    });
     // the head leans with the shoulders (worked out in updateSpine)
     const tilt = g.tilt || 0, ct = Math.cos(tilt), st = Math.sin(tilt);
     const depth = ((embed ? 0.62 : 0.45) + (embed ? 0.38 : 0.55) * g.z) * g.vis * (K.alpha || 1); // the README is small: keep far ones readable
@@ -834,14 +917,29 @@ export function mount(canvas, opts = {}) {
     }
     const emerging = g.mood === "emerge" ? clamp(g.moodT / 2.2, 0, 1) : 0;
     const form = g.mood === "materialize" ? clamp(g.moodT / 2.0, 0, 1) : 0;
-    const reach2 = (r * slim * 1.35) ** 2;
+    const reach1 = r * slim * 1.35, reach2 = reach1 ** 2;
+    const headR = form > 0.01 ? Infinity : pose.radius; // swirling, the head may be anywhere
     for (let j = j0; j <= j1; j++) {
       const cy = (j + 0.5) * ch;
-      const sink = 1 - (0.85 - 0.72 * emerging) * lowFog(j);
+      const sink = 1 - (0.85 - 0.72 * emerging) * lowRow[j];
       const slip = g.glitch > 0 && hash3(j, tick, g.id) < 0.35 * g.glitch ? (hash3(tick, j, 9) - 0.5) * 5 * cw : 0;
-      for (let i = i0; i <= i1; i++) {
+      const dy = (cy - hy) / r;
+      // only the links and the head that come near this row, and only the cells they span
+      let near = 0, xa = Infinity, xb = -Infinity;
+      for (let n = 0; n < N; n++) {
+        const ay = sp[n][1], by = sp[n + 1][1];
+        if (cy < (ay < by ? ay : by) - reach1 || cy > (ay < by ? by : ay) + reach1) continue;
+        nearLinks[near++] = n;
+        const ax = sp[n][0], bx = sp[n + 1][0];
+        xa = Math.min(xa, ax, bx); xb = Math.max(xb, ax, bx);
+      }
+      xa -= reach1; xb += reach1;
+      if (Math.abs(dy) < headR) { xa = Math.min(xa, hx - headR * r); xb = Math.max(xb, hx + headR * r); }
+      if (xa > xb) continue;
+      const ia = Math.max(i0, Math.floor((xa + slip) / cw) - 1), ib = Math.min(i1, Math.ceil((xb + slip) / cw) + 1);
+      for (let i = ia; i <= ib; i++) {
         const cx = (i + 0.5) * cw - slip;
-        const dx = (cx - hx) / r, dy = (cy - hy) / r;
+        const dx = (cx - hx) / r;
         const x = dx * ct + dy * st, y = -dx * st + dy * ct;
         let sx = x, sy = y;
         if (form > 0.01) {
@@ -851,14 +949,19 @@ export function mount(canvas, opts = {}) {
           sx = x * ca - y * sa + Math.sin(y * 3 + t * 4) * swirl * 0.35;
           sy = x * sa + y * ca + Math.cos(x * 3 - t * 3.5) * swirl * 0.35;
         }
-        let d = wraithAt(pose, sx, sy); // head, face and arms
-        if (wraithAt.hole > 0.05) {
-          const hk = j * cols + i, hv = Math.min(1, wraithAt.hole * 1.5) * depth * depth * sink;
-          if (hv > hole[hk]) hole[hk] = hv;
+        let d = 0, keep = 1;
+        if (dx * dx + dy * dy < headR * headR) { // head, face and arms
+          d = wraithAt(pose, sx, sy);
+          keep = wraithAt.keep;
+          if (wraithAt.hole > 0.05) {
+            const hk = j * cols + i, hv = Math.min(1, wraithAt.hole * 1.5) * depth * depth * sink;
+            if (hv > hole[hk]) hole[hk] = hv;
+          }
         }
         // the shroud: distance to the spine, with a width that tapers from the shoulders
         let body = 0, bs = 1;
-        for (let n = 0; n < N; n++) {
+        for (let e = 0; e < near; e++) {
+          const n = nearLinks[e];
           const ax = sp[n][0], ay = sp[n][1], vx = segVx[n], vy = segVy[n];
           const px = cx - ax, py = cy - ay;
           let u = (px * vx + py * vy) * segInv[n];
@@ -876,11 +979,11 @@ export function mount(canvas, opts = {}) {
           const v = smoothstep(wd * 1.25, wd * 0.4, q) * (1 - 0.2 * smoothstep(0, 0.3, sN) - 0.38 * sN); // as dense as the head at the neck, thinning down the hem
           if (v > body) { body = v; bs = sN; }
         }
-        body *= wraithAt.keep;
+        body *= keep;
         d = d + body - d * body; // soft union of head and shroud: no seam where they overlap
         if (d < 0.02) continue;
         const nz = fbm(x * 1.7 + g.id * 13 - g.wave * 0.2, y * 1.4 - g.wave * 0.35, seed + 61, 3);
-        if (!(embed ? P.embed : P).ink) d *= 1 - (1 - d) * (1 - d) * 0.95 * clamp(1.7 - nz * 2.4, 0, 1) * (0.3 + (body > 0 ? bs : 0));
+        d *= 1 - (1 - d) * (1 - d) * 0.95 * clamp(1.7 - nz * 2.4, 0, 1) * (0.3 + (body > 0 ? bs : 0));
         const k = j * cols + i;
         const vv = clamp(d, 0, 1) * depth * sink;
         if (vv > dens[k]) dens[k] = vv;
@@ -942,131 +1045,195 @@ export function mount(canvas, opts = {}) {
     dens.fill(0); hole.fill(0);
     for (const g of ghosts) { updateSpine(g, dt); stampGhost(g, t); }
     const keep = Math.exp(-dt * 7);
-    for (let k = 0; k < trail.length; k++) {
-      const a = trail[k] * keep * (1 - 0.88 * hole[k]);
-      trail[k] = dens[k] > a ? dens[k] : a;
+    tiles.fill(0);
+    for (let j = 0, k = 0; j < rows; j++) {
+      // the glow is smoothed over a couple of cells, so it reaches into the tiles beside its own
+      const t0 = Math.max(0, ((j - 3) / TILE_Y) | 0) * tileCols, t1 = Math.min(tileRows - 1, ((j + 3) / TILE_Y) | 0) * tileCols;
+      for (let i = 0; i < cols; i++, k++) {
+        let v = trail[k];
+        if (v > 0) { v *= keep * (1 - 0.88 * hole[k]); if (v < 0.01) v = 0; } // too faint to show: gone, not halved for ever
+        if (dens[k] > v) v = dens[k];
+        trail[k] = v;
+        if (v > 0.02) {
+          const i0 = i > 3 ? ((i - 3) / TILE_X) | 0 : 0, i1 = Math.min(tileCols - 1, ((i + 3) / TILE_X) | 0);
+          tiles[t0 + i0] = tiles[t0 + i1] = tiles[t1 + i0] = tiles[t1 + i1] = 1;
+        }
+      }
+    }
+    glowRects();
+  }
+
+  /** The tiles with glow in them as a few rectangles, in device pixels: [x, y, w, h, ...]. */
+  const rects = [], tileRects = [];
+  function glowRects() {
+    rects.length = tileRects.length = 0;
+    const px = (i) => Math.min(canvas.width, Math.round(i * TILE_X * cw * dpr)), py = (j) => Math.min(canvas.height, Math.round(j * TILE_Y * ch * dpr));
+    for (let j = 0; j < tileRows; j++) for (let i = 0; i < tileCols; i++) {
+      if (tiles[j * tileCols + i] !== 1) continue;
+      let i1 = i, j1 = j;
+      while (i1 + 1 < tileCols && tiles[j * tileCols + i1 + 1] === 1) i1++;
+      grow: while (j1 + 1 < tileRows) { // the same run on the next rows joins it
+        for (let e = i; e <= i1; e++) if (tiles[(j1 + 1) * tileCols + e] !== 1) break grow;
+        j1++;
+      }
+      for (let y = j; y <= j1; y++) for (let e = i; e <= i1; e++) tiles[y * tileCols + e] = 2;
+      rects.push(px(i), py(j), px(i1 + 1) - px(i), py(j1 + 1) - py(j));
+      tileRects.push(i, j, i1 + 1 - i, j1 + 1 - j);
+      i = i1;
     }
   }
 
   // --------------------------------------------------------------- drawing
 
-  function buildBuckets(pal) {
-    counts.fill(0);
+  /** Every character of this frame: its cell, its colour and its shape. Returns how many. */
+  function collectGlyphs() {
     let n = 0;
-    const lx = ptr.x, ly = ptr.y, lr2 = (S * 0.22) ** 2, lit = ptr.light;
-    for (let j = 0; j < rows; j++) {
-      const lf = lowFog(j);
-      const cy = (j + 0.5) * ch;
-      const fy = j / 2, fyi = fy | 0, ffy = fy - fyi;
-      for (let i = 0; i < cols; i++) {
-        const k = j * cols + i;
-        const dim = 1 - 0.8 * avoid[k];
+    const lx = ptr.x, ly = ptr.y, lr2 = (S * 0.22) ** 2, lit = ptr.light > 0.01 ? ptr.light : 0;
+    const far = lr2 * 9; // beyond three radii the cursor's light adds nothing
+    for (let j = 0, k = 0; j < rows; j++) {
+      const dy = (j + 0.5) * ch - ly, dy2 = dy * dy, litRow = lit > 0 && dy2 < far;
+      for (let i = 0; i < cols; i++, k++) {
         const v = trail[k];
-        let b, ch2;
-        if (pal.socket && hole[k] > 0.18) { // the hollow face
-          b = SOCKET; ch2 = hole[k] > 0.5 ? 9 : hole[k] > 0.34 ? 8 : 7;
+        let b, c;
+        if (hole[k] > 0.18) { // the hollow face
+          b = SOCKET; c = hole[k] > 0.5 ? 9 : hole[k] > 0.34 ? 8 : 7;
         } else if (v >= 0.05) {
-          if (pal.ink) {
-            const T = 0.06, at = (ii, jj) => (ii < 0 || jj < 0 || ii >= cols || jj >= rows ? 0 : trail[jj * cols + ii]);
-            const ring1 = at(i - 1, j) < T || at(i + 1, j) < T || at(i, j - 1) < T || at(i, j + 1) < T;
-            const ring2 = !ring1 && (at(i - 2, j) < T || at(i + 2, j) < T || at(i, j - 2) < T || at(i, j + 2) < T);
-            const ink = ring1 ? 0.95 : ring2 ? 0.5 : 0.1 + 0.12 * v;
-            b = Math.round(clamp(ink * Math.min(1, v * 2.2) * dim, 0, 1) * (GL - 1));
-            ch2 = ring1 ? (hash3(i, j, 3) < 0.5 ? 7 : 8) : ring2 ? 5 : v > 0.45 ? 2 : 1;
-          } else {
-            b = Math.round(clamp(v * dim, 0, 1) * (GL - 1));
-            ch2 = clamp(Math.round(v * 9.4), 1, 9);
-          }
+          b = Math.round(clamp(v * (1 - 0.8 * avoid[k]), 0, 1) * (GL - 1));
+          c = clamp(Math.round(v * 9.4), 1, 9);
         } else {
-          const fx = i / 2, fxi = fx | 0, ffx = fx - fxi, q = fyi * gcols + fxi;
-          const raw = lerp(lerp(fogGrid[q], fogGrid[q + 1], ffx), lerp(fogGrid[q + gcols], fogGrid[q + gcols + 1], ffx), ffy);
-          let f = smoothstep(0.48, 0.76, raw) * (0.35 + 0.65 * lf);
-          if (ground[k] > 0.15 && (f < 0.55 || pal.socket || pal.noGroundFog)) continue;
-          let boost = 0;
-          if (lit > 0.01) { const dx = (i + 0.5) * cw - lx, dy = cy - ly; boost = lit * Math.exp(-(dx * dx + dy * dy) / lr2); }
+          let f = fogCell[k], boost = 0;
+          if (f < 0) continue;
+          if (litRow) { const dx = (i + 0.5) * cw - lx, d2 = dx * dx + dy2; if (d2 < far) boost = lit * Math.exp(-d2 / lr2); }
           f = Math.min(1, f + boost * 0.35);
-          if (f < 0.1 || hash3(i, j, 17) > f * 1.4) continue;
-          b = GL + Math.round(clamp((0.15 + 0.6 * f + boost * 0.5) * dim, 0, 1) * (FL - 1));
-          ch2 = f > 0.62 ? 10 : f > 0.36 ? 3 : 1;
+          if (f < 0.1 || fogHash[k] > f * 1.4) continue;
+          b = GL + Math.round(clamp((0.15 + 0.6 * f + boost * 0.5) * (1 - 0.8 * avoid[k]), 0, 1) * (FL - 1));
+          c = f > 0.62 ? 10 : f > 0.36 ? 3 : 1;
         }
-        opB[n] = b; opK[n] = k; opC[n] = ch2; counts[b]++; n++;
+        opB[n] = b; opK[n] = k; opC[n] = c; n++;
       }
     }
+    return n;
+  }
+
+  /** fillText, colour by colour: the way without WebGL. */
+  function drawText(targetCtx, pal, n) {
+    pal.css ||= []; // spelled out as they come up
+    counts.fill(0);
+    for (let m = 0; m < n; m++) counts[opB[m]]++;
     let acc = 0;
     for (let b = 0; b <= SOCKET; b++) { starts[b] = acc; acc += counts[b]; }
     for (let m = 0; m < n; m++) order[starts[opB[m]]++] = m;
-  }
-
-  function paintTheme(targetCtx, pal, t) {
-    const mixing = pal === mixPal, k = mixing ? pal.k : 1;
-    const c = cache(mixing ? pal.to : pal), c0 = mixing ? cache(pal.from) : null;
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.globalAlpha = 1;
-    targetCtx.globalCompositeOperation = "source-over";
-    if (c0) { targetCtx.drawImage(c0.bg, 0, 0); targetCtx.globalAlpha = k; }
-    targetCtx.drawImage(c.bg, 0, 0);
-    targetCtx.globalAlpha = 1;
-    targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (flash > 0 && pal === THEMES.dark) { // two quick pulses, then a long, soft fade
-      const a = flash > 0.86 ? (flash - 0.86) / 0.14 : flash > 0.72 ? 0.25 : flash > 0.62 ? (flash - 0.62) * 6 : flash * 0.55;
-      const lg = targetCtx.createLinearGradient(0, 0, 0, horizon);
-      lg.addColorStop(0, rgba(pal.flashC, a * 0.08)); lg.addColorStop(1, rgba(pal.flashC, a * 0.42));
-      targetCtx.fillStyle = lg; targetCtx.fillRect(0, 0, W, horizon + ch);
-    }
-
-    // fog banks rolling low over the graves
-    {
-      const fd = fogImg.data, fc = pal.mist;
-      for (let gj = 0; gj < grows; gj++) {
-        let low = 0.12 + 0.88 * lowFog(gj * 2);
-        if (pal.mistAbove) low *= 1 - (+pal.mistAbove) * smoothstep(horizon - ch, horizon + ch * 2, gj * 2 * ch);
-        for (let gi = 0; gi < gcols; gi++) {
-          const o = (gj * gcols + gi) * 4;
-          fd[o] = fc[0]; fd[o + 1] = fc[1]; fd[o + 2] = fc[2];
-          fd[o + 3] = 255 * fc[3] * smoothstep(0.4, 0.78, fogGrid[gj * gcols + gi]) * low;
-        }
-      }
-      fctx.putImageData(fogImg, 0, 0);
-      targetCtx.imageSmoothingEnabled = true; targetCtx.imageSmoothingQuality = "low";
-      targetCtx.drawImage(smoothUp(fogC, fogU, fuctx), -cw, -ch, gcols * 2 * cw, grows * 2 * ch);
-    }
-
-    // soft light that follows each wraith's exact shape
-    const gd = glowImg.data, gl = pal.glow;
-    for (let k = 0, n = trail.length; k < n; k++) {
-      const o = k * 4, v = trail[k] * (1 - 0.88 * avoid[k]) * (1 - 0.65 * hole[k]);
-      gd[o] = gl[0]; gd[o + 1] = gl[1]; gd[o + 2] = gl[2];
-      gd[o + 3] = v > 0.02 ? Math.min(255, v * 255 * pal.glowA) : 0;
-    }
-    gctx.putImageData(glowImg, 0, 0);
-    const glow = smoothUp(glowC, glowU, guctx);
-    targetCtx.save();
-    targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = "low";
-    if (mixing && pal.from.blend !== pal.to.blend) { // each theme lights its ghosts its own way: fade one into the other
-      targetCtx.globalCompositeOperation = pal.from.blend; targetCtx.globalAlpha = 1 - k;
-      targetCtx.drawImage(glow, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
-      targetCtx.globalAlpha = k;
-    }
-    targetCtx.globalCompositeOperation = mixing ? pal.to.blend : pal.blend;
-    targetCtx.drawImage(glow, -cw * 0.5, -ch * 0.5, (cols + 1) * cw, (rows + 1) * ch);
-    targetCtx.restore();
-
-    // collect every glyph into colour buckets, then draw bucket by bucket
-    buildBuckets(pal);
-    targetCtx.font = font();
-    targetCtx.textAlign = "center";
-    targetCtx.textBaseline = "middle";
-    let m = 0;
-    for (let b = 0; b <= SOCKET; b++) {
+    for (let b = 0, m = 0; b <= SOCKET; b++) {
       const cnt = counts[b];
-      if (!cnt) continue;
-      targetCtx.fillStyle = pal.css[b];
-      for (let e = 0; e < cnt; e++, m++) {
-        const o = order[m], k = opK[o];
+      for (let e = 0, was = -1; e < cnt; e++, m++) {
+        const o = order[m], k = opK[o], s = shade[k] >> 3; // the vignette in 32 steps
+        if (s !== was) { was = s; targetCtx.fillStyle = pal.css[b * 32 + s] ||= rgba(tint(pal.cssN[b], pal, s / 31), pal.cssN[b][3]); }
         targetCtx.fillText(CHARS[opC[o]], ((k % cols) + 0.5) * cw, (((k / cols) | 0) + 0.5) * ch);
       }
     }
+  }
+
+  /** All of them at once on the GPU. False if that is not to be had. */
+  function drawLayer(targetCtx, pal, n) {
+    if (!layer || !layerFor) return false;
+    const c = layer.draw(n, opK, opC, opB, pal.cssN, shade, pal.edge);
+    if (!c) return false;
+    const t0 = performance.now();
+    targetCtx.drawImage(c, 0, 0);
+    // Taking the layer over is instant between two GPU canvases. If the 2D canvas is not one, each
+    // frame waits for a copy: give the layer up for good.
+    layerSlow = performance.now() - t0 > 3 ? layerSlow + 1 : Math.max(0, layerSlow - 0.2);
+    if (layerSlow > 4) { layer.free(); layer = false; }
+    return true;
+  }
+
+  /** The mist's own small picture, in a palette's colour: rows [from, to), and the few beside them that
+   *  smoothing reads, which may still have another palette's. With lightning, the sky lit up behind it:
+   *  brightest at the horizon. */
+  function paintMist(pal, from = 0, to = grows, light = 0) {
+    from = Math.max(0, from - 3); to = Math.min(grows, to + 3);
+    const d = fogImg.data, c = pal.mist, above = +pal.mistAbove || 0;
+    const E = pal.edge, F = pal.flashC;
+    for (let gj = from; gj < to; gj++) {
+      const a = c[3] * (1 - above * hillFade[gj]), y = gj * 2 * ch;
+      const lit = light && y < horizon + ch ? light * lerp(0.08, 0.42, Math.min(1, y / horizon)) : 0;
+      for (let gi = 0; gi < gcols; gi++) {
+        const q = gj * gcols + gi, o = q * 4, e = shadeGrid[q] * E[3], m = a * mistGrid[q];
+        const sum = m + lit * (1 - m), w = lit ? m / sum : 1; // mist over lightning
+        for (let n = 0; n < 3; n++) { const v = lit ? c[n] * w + F[n] * (1 - w) : c[n]; d[o + n] = v + (E[n] - v) * e; }
+        d[o + 3] = 255 * sum;
+      }
+    }
+    fctx.putImageData(fogImg, 0, 0, 0, from, gcols, to - from);
+    return smoothUp(fogC, fogU, fuctx);
+  }
+
+  /** One band of the kept backdrop: sky, graves and mist. */
+  function paintBand(pal, b) {
+    const { from, to, y, h } = bands[b], x = backs[pal.key][b];
+    if (!x) return;
+    const mist = paintMist(pal, from, to);
+    x.setTransform(1, 0, 0, 1, 0, -y);
+    x.drawImage(cache(pal).bg, 0, y, canvas.width, h, 0, y, canvas.width, h);
+    drawMist(x, mist);
+  }
+  /** Lay a theme's kept backdrop down, painting it first if there is none. */
+  function drawBack(targetCtx, pal) {
+    keepBack(pal);
+    backs[pal.key].forEach((x, b) => { if (x) targetCtx.drawImage(x.canvas, 0, bands[b].y); });
+  }
+  function keepBack(pal) {
+    if (backs[pal.key]) return;
+    backs[pal.key] = bands.map(({ h }) => {
+      if (h < 1) return null;
+      const c = document.createElement("canvas"); c.width = canvas.width; c.height = h;
+      return c.getContext("2d", { alpha: false });
+    });
+    for (let b = 0; b < BANDS; b++) paintBand(pal, b);
+  }
+  function dropBacks(but) {
+    for (const key in backs) if (key !== but) { for (const x of backs[key]) if (x) x.canvas.width = x.canvas.height = 0; delete backs[key]; }
+  }
+  function drawMist(x, mist) {
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "low";
+    x.drawImage(mist, -cw * dpr, -ch * dpr, gcols * 2 * cw * dpr, grows * 2 * ch * dpr);
+  }
+
+  /** One frame. Layers go down in device pixels; from the characters on, in CSS pixels. */
+  function paintTheme(targetCtx, pal, t) {
+    const mixing = pal === mixPal, k = mixing ? pal.k : 1;
+    const lightning = flash > 0 && pal === THEMES.dark;
+    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+    targetCtx.globalAlpha = 1;
+    targetCtx.globalCompositeOperation = "source-over";
+    if (rec || lightning) {
+      targetCtx.drawImage(cache(pal).bg, 0, 0);
+      drawMist(targetCtx, paintMist(pal, 0, grows, lightning ? flashLight() : 0)); // fog banks rolling low over the graves
+    } else if (mixing) { // one theme's backdrop fading in over the other's
+      drawBack(targetCtx, pal.from);
+      targetCtx.globalAlpha = k; drawBack(targetCtx, pal.to); targetCtx.globalAlpha = 1;
+    } else drawBack(targetCtx, pal);
+    // soft light that follows each wraith's exact shape
+    if (rects.length) {
+      const gd = glowImg.data, gl = pal.glow, E = pal.edge, strength = 255 * pal.glowA;
+      for (let k = 0, o = 0, n = trail.length; k < n; k++, o += 4) {
+        const v = trail[k] > 0.02 ? trail[k] * (1 - 0.88 * avoid[k]) * (1 - 0.65 * hole[k]) : 0;
+        if (v > 0.02) { const e = (shade[k] / 255) * E[3]; gd[o] = gl[0] + (E[0] - gl[0]) * e; gd[o + 1] = gl[1] + (E[1] - gl[1]) * e; gd[o + 2] = gl[2] + (E[2] - gl[2]) * e; gd[o + 3] = Math.min(255, v * strength); } else gd[o + 3] = 0;
+      }
+      gctx.putImageData(glowImg, 0, 0);
+      smoothUp(glowC, glowU, guctx, glowClip);
+      if (mixing && pal.from.blend !== pal.to.blend) { // each theme lights its ghosts its own way: fade one into the other
+        drawGlow(targetCtx, pal.from.blend, 1 - k);
+        drawGlow(targetCtx, pal.to.blend, k);
+      } else drawGlow(targetCtx, mixing ? pal.to.blend : pal.blend, 1);
+    }
+
+    const count = collectGlyphs(), drawn = drawLayer(targetCtx, pal, count);
+    targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    targetCtx.font = font();
+    targetCtx.textAlign = "center";
+    targetCtx.textBaseline = "middle";
+    if (!drawn) drawText(targetCtx, pal, count);
 
     if (whisper) {
       const age = t - whisper.t0;
@@ -1074,61 +1241,82 @@ export function mount(canvas, opts = {}) {
         const a = smoothstep(0, 1.2, age - n * 0.09) * (1 - smoothstep(4.2, 6.8, age)) * (0.75 + 0.25 * Math.sin(t * 3 + n));
         const k = whisper.j * cols + whisper.i + n * 2;
         if (a <= 0.02 || whisper.text[n] === " " || trail[k] > 0.1) continue;
-        targetCtx.fillStyle = rgba(pal.whisper, 0.42 * a * (1 - 0.8 * (avoid[k] || 0)));
+        targetCtx.fillStyle = rgba(tint(pal.whisper, pal, shade[k] / 255), 0.42 * a * (1 - 0.8 * (avoid[k] || 0)));
         targetCtx.fillText(whisper.text[n], (whisper.i + n * 2 + 0.5) * cw, (whisper.j + 0.5) * ch + Math.sin(t * 1.3 + n * 0.7) * 1.5);
       }
     }
     for (const rp of ripples) {
       const age = t - rp.t0, rad = 14 + age * 90, a = 1 - age / 2.6;
       if (a <= 0) continue;
-      targetCtx.fillStyle = rgba(pal.ripple, a * 0.6);
       const i0 = Math.max(0, Math.floor((rp.x - rad - cw) / cw)), i1 = Math.min(cols - 1, Math.floor((rp.x + rad + cw) / cw));
       const j0 = Math.max(0, Math.floor((rp.y - rad - ch) / ch)), j1 = Math.min(rows - 1, Math.floor((rp.y + rad + ch) / ch));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const dx = (i + 0.5) * cw - rp.x, dy = (j + 0.5) * ch - rp.y, d = Math.hypot(dx, dy);
-        if (Math.abs(d - rad) < ch * 0.55) targetCtx.fillText(lineGlyph(-dy, dx), (i + 0.5) * cw, (j + 0.5) * ch);
+        if (Math.abs(d - rad) >= ch * 0.55) continue;
+        targetCtx.fillStyle = rgba(tint(pal.ripple, pal, shade[j * cols + i] / 255), a * 0.6);
+        targetCtx.fillText(lineGlyph(-dy, dx), (i + 0.5) * cw, (j + 0.5) * ch);
       }
     }
 
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    if (c0 && c0.vg) { targetCtx.globalAlpha = 1 - k; targetCtx.drawImage(c0.vg, 0, 0); }
-    if (c.vg) { targetCtx.globalAlpha = k; targetCtx.drawImage(c.vg, 0, 0); }
-    targetCtx.globalAlpha = 1;
+    if (rec) { targetCtx.setTransform(1, 0, 0, 1, 0, 0); targetCtx.drawImage(cache(pal).vg, 0, 0); }
   }
 
-  // a theme change in progress: { from, to, t0, dur, done } (performance.now() milliseconds)
+  /** Lightning: two quick pulses, then a long, soft fade. */
+  const flashLight = () => (flash > 0.86 ? (flash - 0.86) / 0.14 : flash > 0.72 ? 0.25 : flash > 0.62 ? (flash - 0.62) * 6 : flash * 0.55);
+
+  /** Where the enlarged glow is wanted: its rectangles and a cell round them, which the next step also reads. */
+  function glowClip(x) {
+    const w = TILE_X * UP, h = TILE_Y * UP;
+    for (let e = 0; e < tileRects.length; e += 4) x.rect(tileRects[e] * w - UP, tileRects[e + 1] * h - UP, tileRects[e + 2] * w + 2 * UP, tileRects[e + 3] * h + 2 * UP);
+  }
+
+  /** Lay the glow over the page, only where there is any: stretching it over all of it is most of a
+   *  frame's work where the page is drawn without a GPU. */
+  function drawGlow(targetCtx, blend, alpha) {
+    for (let e = 0; e < rects.length; e += 4) {
+      targetCtx.save();
+      targetCtx.beginPath(); targetCtx.rect(rects[e], rects[e + 1], rects[e + 2], rects[e + 3]); targetCtx.clip();
+      targetCtx.imageSmoothingEnabled = true; targetCtx.imageSmoothingQuality = "low";
+      targetCtx.globalCompositeOperation = blend; targetCtx.globalAlpha = alpha;
+      targetCtx.drawImage(glowU, -cw * 0.5 * dpr, -ch * 0.5 * dpr, (cols + 1) * cw * dpr, (rows + 1) * ch * dpr);
+      targetCtx.restore();
+    }
+  }
+
+  // a theme change in progress: { from, to, start (how far along it began, 0..1), t0, dur (ms), done, settled }
   let fade = null;
+  const fadedTo = (f) => lerp(f.start, 1, easeInOutSine(clamp((performance.now() - f.t0) / f.dur, 0, 1)));
   function themeAt() {
     if (embed) return P.embed;
     if (!fade) return P;
-    const x = clamp((performance.now() - fade.t0) / fade.dur, 0, 1);
-    if (x >= 1) { const f = fade; fade = null; f.done(); return P; }
-    return blendThemes(fade.from, fade.to, easeInOutSine(x));
+    if (performance.now() - fade.t0 >= fade.dur) { const f = fade; fade = null; f.done(); return P; }
+    return blendThemes(fade.from, fade.to, fadedTo(fade));
   }
   function drawScene(t) {
+    if (dead) return;
     paintTheme(ctx, themeAt(), t);
+    if (!fade) dropBacks(P.key);
   }
   /** Switch theme; with a duration the scene blends from the old palette to the new one, frame by
    *  frame, while everything keeps moving. Resolves once the new theme is fully in. */
   function changeTheme(light, o = {}) {
-    const to = THEMES[light ? "light" : "dark"];
-    const dur = reducedMotion.matches ? 0 : o.duration || 0;
-    if (fade) { // switched again mid-way: turn round from where it has got to
-      const x = clamp((performance.now() - fade.t0) / fade.dur, 0, 1);
-      const f = fade; fade = null; f.done();
-      if (to === f.from && dur > 0) {
-        P = to;
-        return new Promise((done) => { fade = { from: f.to, to, t0: performance.now() - (1 - x) * dur, dur, done }; setTimeout(() => { if (fade && fade.to === to) themeAt(); }, dur + 120); });
-      }
-    }
-    const from = P;
+    const to = THEMES[light ? "light" : "dark"], midway = fade;
+    let dur = reducedMotion.matches || embed || !dens || dead ? 0 : o.duration || 0, from = P, start = 0;
+    if (midway && midway.to === to && dur) return midway.settled; // on its way there already
+    if (midway) {
+      const k = fadedTo(midway);
+      fade = null; midway.done();
+      // turn round from where it has got to, in as much less time as there is less to undo: what CSS does
+      if (to === midway.from) { from = midway.to; start = 1 - k; dur *= k; }
+    } else if (from === to) return Promise.resolve(); // nothing to change
     P = to;
-    if (!dur || from === to || embed || !dens) { if (dens) drawScene(time); return Promise.resolve(); }
-    cache(to); // ready before the first blended frame
-    return new Promise((done) => {
-      fade = { from, to, t0: performance.now(), dur, done };
-      setTimeout(() => { if (fade && fade.to === to) { themeAt(); drawScene(time); } }, dur + 120); // a hidden tab still settles
-    });
+    if (!dur) { if (dens) drawScene(time); return Promise.resolve(); }
+    keepBack(to); // ready before the first blended frame
+    let done;
+    const settled = new Promise((r) => { done = r; });
+    const f = fade = { from, to, start, t0: performance.now(), dur, done, settled };
+    setTimeout(() => { if (fade === f) drawScene(time); }, dur + 120); // a hidden tab still settles
+    return settled;
   }
 
   /** Mark the cells under a box (canvas pixels) as dimmed, feathering 2 cells round the edge. */
@@ -1221,8 +1409,11 @@ export function mount(canvas, opts = {}) {
     const cap = typeof opts.maxDpr === "function" ? opts.maxDpr() : opts.maxDpr ?? 2;
     const w = canvas.clientWidth, h = canvas.clientHeight, r = Math.min(cap, devicePixelRatio || 1);
     if (w < 1 || h < 1 || `${w}x${h}@${r}` === sized) return;
+    const first = !sized;
     sized = `${w}x${h}@${r}`;
     layout(w, h, r);
+    if (first) return; // the loop is about to draw it
+    rollFog(time, 0); updateGhosts(time, 0); drawScene(time); // a resized canvas is empty: fill it now, not at the next frame due
   };
   resize();
   let resizeTimer = 0;
@@ -1230,7 +1421,11 @@ export function mount(canvas, opts = {}) {
   const boxObserver = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
   if (boxObserver) boxObserver.observe(canvas);
   addEventListener("resize", onResize); // devicePixelRatio changes (zoom) do not resize the box
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { caches = {}; prewarm(); });
+  if (document.fonts && document.fonts.ready) {
+    // the cached layers and the glyphs are drawn with the page's font: again, if it came only now
+    const had = document.fonts.check(font());
+    document.fonts.ready.then(() => { if (dead || had) return; caches = {}; dropBacks(); layerFor = null; prewarm(); });
+  }
 
   // Out of sight -- scrolled away, or display:none -- it neither steps nor draws.
   let inView = true;
@@ -1282,7 +1477,7 @@ export function mount(canvas, opts = {}) {
     if (!dens) return; // not laid out yet (the canvas has no size)
     time += dt;
     step(dt);
-    computeFog(time);
+    rollFog(time, dt);
     updateGhosts(time, dt);
     if (draw) drawScene(time);
   }
@@ -1306,12 +1501,15 @@ export function mount(canvas, opts = {}) {
     drawnAt = now;
     frame(now);
   }
-  raf = requestAnimationFrame(tick);
+  // Loading is split in three, so none of it holds the page for long: the layout above, the static
+  // layers, and the first frame.
+  setTimeout(() => { if (dead) return; if (dens) cache(P); raf = requestAnimationFrame(tick); });
 
   return {
     /** Testing: run the live simulation for `sec` seconds at once (also when the tab is hidden). */
     simulate(sec, dt = 1 / 60) { for (let t = 0; t < sec; t += dt) advance(dt, false); drawScene(time); },
-    debug() { return ghosts.map((g) => ({ k: g.kind, x: g.x | 0, y: g.y | 0, mood: g.mood || "wander", vis: +g.vis.toFixed(2) })); },
+    debug() { return ghosts.map((g) => ({ k: g.kind, x: g.x | 0, y: g.y | 0, mood: g.mood || "wander", vis: +g.vis.toFixed(2),
+      bend: g.spine ? Math.atan2(g.spine[0][0] - g.spine[3][0], g.spine[3][1] - g.spine[0][1]) - g.tilt : undefined })); }, // how far the shoulders swing from the head's axis
     measure,
     /** Draw right now, so a view transition captures the new theme. */
     redraw() { drawScene(time); },
@@ -1319,9 +1517,17 @@ export function mount(canvas, opts = {}) {
      *  palette (ease-in-out sine; CSS cubic-bezier(.37, 0, .63, 1)) while the ghosts keep moving. */
     setTheme: changeTheme,
     /** Paint a theme's static layers now (if the idle prewarm has not yet), so switching never stalls. */
-    warm(light) { if (dens && !embed) cache(THEMES[light ? "light" : "dark"]); },
-    /** Stop for good: the loop, the observers and every listener. */
+    warm(light) { if (dens && !dead) { cache(THEMES[light ? "light" : "dark"]); setLayer(); } },
+    /** Stop for good: the loop, a theme switch under way, the observers and every listener; and give
+     *  back the memory of the kept layers. */
     destroy() {
+      if (dead) return;
+      dead = true;
+      if (fade) { const f = fade; fade = null; f.done(); }
+      for (const c of Object.values(caches)) c.bg.width = c.bg.height = 0;
+      caches = {}; dropBacks();
+      if (layer) layer.free();
+      layer = false;
       cancelAnimationFrame(raf);
       clearTimeout(resizeTimer);
       boxObserver?.disconnect();
@@ -1331,6 +1537,7 @@ export function mount(canvas, opts = {}) {
       document.removeEventListener("pointerleave", onLeave);
       removeEventListener("pointerdown", onDown);
     },
-    stats() { const a = [...frameTimes].sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)] }; },
+    /** Our own time per frame in ms over the last 120, and what draws the characters. */
+    stats() { const a = [...frameTimes].sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)], renderer: layer && layerFor ? "webgl" : "2d" }; },
   };
 }

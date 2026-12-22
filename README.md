@@ -5,10 +5,12 @@
 在线：<https://ghost.deawie.com>
 
 - 纯 ES Module + 单个 `<canvas>`，无构建、无依赖
-- `src/scene.js` 场景、渲染与幽灵的来去；`src/wraith.js` 幽灵的形状（密度场，脸是挖空的）；`src/util.js` 噪声与工具函数
+- `src/scene.js` 场景、渲染与幽灵的来去；`src/wraith.js` 幽灵的形状（密度场，脸是挖空的）；`src/glyphs.js` 用显卡批量画字符；`src/util.js` 噪声与工具函数
 - 幽灵数量随时间起伏：会从边缘飘进来、淡入、游荡，再溶解或飘走；移动时留下残影，闪烁时字符行会错位
-- 天空、墓碑和暗角每个主题只绘制一次，字符按颜色批量绘制，60/120Hz 下单帧约 4ms
-- 雾和光晕先在小画布上平滑放大 3 倍，再拉伸到全屏：画面不变，没有显卡时每层从约 10ms 降到约 3ms
+- 天空、墓碑和暗角每个主题只绘制一次，雾叠在上面一起保留，每秒分条重算 12 遍
+- 一帧的全部字符由 WebGL 一次画完，字形取自浏览器自己的 `fillText`，所以样子不变；没有显卡或不是 Chromium 时改用 `fillText`
+- 光晕先在小画布上平滑放大 3 倍，再只贴到有幽灵的区域
+- 实测（1707×900@1.5，RTX 4060，165Hz）：主线程和显卡进程每帧合计约 2.2ms，之前约 6.2ms；没有显卡时主线程约 14ms，之前约 24ms
 - 明暗主题切换在场景内逐帧平滑过渡配色，并与页面 CSS 颜色同步；尊重 `prefers-reduced-motion`
 - 两套主题的静态层和一帧半深半浅的过渡画面在页面空闲时预先画好，第一次切换也不卡
 
@@ -37,6 +39,7 @@ sky.destroy();        // 停掉动画、观察器和所有事件监听
 - `data-sky-ignore`：在这个元素上点击不会吓散幽灵
 - `mount(canvas, { leftTree: false })`：不画左边那棵小枯树，适合文字靠左排、会被树压住的页面
 - `mount(canvas, { fps: 30 })`：每秒最多画几帧，来得太早的帧跳过、时间计入下一步；不传或 0 为跟随屏幕刷新
+- `mount(canvas, { gpu: false })`：不用 WebGL，字符一律用 `fillText` 画；默认在 Chromium 且有显卡时用 WebGL，`sky.stats().renderer` 返回当前用的是 `webgl` 还是 `2d`
 - `mount(canvas, { maxDpr: 1 })`：最高按几倍像素密度绘制，默认 2；也可以传函数，每次尺寸变化时重新读取，例如手机上取 1 省电
 
 本地预览：
@@ -47,7 +50,7 @@ python -m http.server 8899
 
 快速检查：`node tools/check.mjs`。它不开浏览器，一秒内确认脚本语法、模块之间的导入导出和 `index.html` 链接的文件都对得上。改完先跑它。
 
-完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
+完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、改尺寸不闪空白、WebGL 和 `fillText` 画出的字符一致、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
 
 录制主页动图：打开 `index.html?record=1320,450,240,24&theme=dark`，调用 `window.__sky.frame(i)` 逐帧取 PNG（`tools/record.mjs`），再用 `tools/encode.py` 编码为无缝循环的 WebP。
 

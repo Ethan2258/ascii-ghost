@@ -37,7 +37,10 @@ if (params.has("record")) {
    *  again mid-way simply turns round from where it has got to. */
   function switchTheme() {
     const isLight = root.dataset.theme !== "light";
-    try { localStorage.setItem(THEME_KEY, isLight ? "light" : "dark"); } catch (e) {}
+    try { // choosing what the system uses anyway means following it again
+      if (isLight === prefersLight.matches) localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, isLight ? "light" : "dark");
+    } catch (e) {}
     applyTheme(isLight, true);
   }
 
@@ -60,7 +63,10 @@ if (params.has("record")) {
     requestAnimationFrame(() => sky.measure()); // measure immediately on the new active view
   }
   addEventListener("hashchange", route);
-  addEventListener("resize", () => requestAnimationFrame(() => sky.measure()));
+  let measuring = 0; // once a frame at most
+  const remeasure = () => { measuring ||= requestAnimationFrame(() => { measuring = 0; sky.measure(); }); };
+  addEventListener("resize", remeasure);
+  for (const list of document.querySelectorAll(".list")) list.addEventListener("scroll", remeasure, { passive: true });
   applyTheme(initialLight);
   route();
 }

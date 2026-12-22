@@ -188,6 +188,25 @@ try {
     await page.close();
   }
 
+  // Choosing by hand what the system prefers goes back to following the system.
+  {
+    const { page } = await open("./", { width: 800, height: 600 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => window.ghostRealm);
+    const r = await page.evaluate(() => {
+      const button = document.querySelector("nav button"), seen = [];
+      for (let i = 0; i < 2; i++) { button.click(); seen.push(`${document.documentElement.dataset.theme}/${localStorage.getItem("theme")}`); }
+      return seen.join(" ");
+    });
+    check(r === "light/light dark/null", `the theme button can return to following the system (${r})`);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForTimeout(700);
+    check((await page.evaluate(() => document.documentElement.dataset.theme)) === "light", "and then follows it when it changes");
+    await page.close();
+  }
+
   // The same ghosts at 60 and at 165 steps a second: how far the shoulders swing from the head's
   // axis must not depend on the display's refresh rate.
   {
