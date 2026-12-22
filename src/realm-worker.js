@@ -4,9 +4,10 @@
 //
 // scene.js expects a page. The little it uses of one is stood in for below, from what realm.js sends.
 // If scene.js starts using something new of the page, add it here too.
-import { mount } from "./scene.js";
-import "./util.js"; // scene.js's own imports, named here so that all three are fetched at once
-import "./wraith.js";
+import { mount } from "./scene.js?v=5978ab97";
+import "./util.js?v=5978ab97"; // scene.js's own imports, named here so that all four are fetched at once
+import "./wraith.js?v=5978ab97";
+import "./glyphs.js?v=5978ab97";
 
 const page = { width: 0, height: 0, dpr: 1, reduced: false, avoid: [], dim: [] };
 
@@ -29,7 +30,7 @@ self.IntersectionObserver = class {
   disconnect() { sight = () => {}; }
 };
 self.document = {
-  fonts: { ready: fontReady },
+  fonts: self.fonts,
   addEventListener: self.addEventListener.bind(self),
   removeEventListener: self.removeEventListener.bind(self),
   createElement: () => new OffscreenCanvas(1, 1), // only ever a canvas

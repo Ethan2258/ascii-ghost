@@ -17,9 +17,9 @@
 //   mount(canvas, { record: { width, height, frames, fps } })     deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js";
-import { wraithAt, poseWraith } from "./wraith.js";
-import { glyphLayer } from "./glyphs.js";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=5978ab97";
+import { wraithAt, poseWraith } from "./wraith.js?v=5978ab97";
+import { glyphLayer } from "./glyphs.js?v=5978ab97";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -286,7 +286,10 @@ export function mount(canvas, opts = {}) {
   /** A colour as it looks under the vignette, s (0..1) of the way into it. */
   const tint = (c, pal, s) => { const a = s * pal.edge[3]; return [c[0] + (pal.edge[0] - c[0]) * a, c[1] + (pal.edge[1] - c[1]) * a, c[2] + (pal.edge[2] - c[2]) * a]; };
 
-  function font() { return `600 ${Math.round(ch * 0.8)}px "Geist Mono", ui-monospace, Consolas, Menlo, monospace`; }
+  // In a worker, Chrome sticks to what a font string first came out as, even once the real font is there.
+  // So when that arrives the string is made a new one, by a family more at the end that is never reached.
+  let fontCame = 0;
+  function font() { return `600 ${Math.round(ch * 0.8)}px "Geist Mono", ui-monospace, Consolas, Menlo, monospace${", serif".repeat(fontCame)}`; }
 
   /** Sky, graves and the vignette never move: paint them once per theme. */
   /** Break up 8-bit gradient steps (they show as rings on a dark screen) with a little noise. */
@@ -1432,7 +1435,8 @@ export function mount(canvas, opts = {}) {
   if (boxObserver) boxObserver.observe(canvas);
   addEventListener("resize", onResize); // devicePixelRatio changes (zoom) do not resize the box
   // The kept layers and the glyphs are drawn with the page's font: again, whenever that arrives.
-  const onFont = (e) => { faces = document.fonts.size; if (!e.fontfaces || e.fontfaces.some((f) => /Geist Mono/.test(f.family))) refresh(); };
+  const newFont = () => { fontCame++; refresh(); };
+  const onFont = (e) => { faces = document.fonts.size; if (!e.fontfaces || e.fontfaces.some((f) => /Geist Mono/.test(f.family))) newFont(); };
   if (document.fonts) document.fonts.addEventListener("loadingdone", onFont);
   // No event tells of a face that was loaded before it was added to the page: look now and then.
   let faces = document.fonts ? document.fonts.size : 0, facesAt = 0;
@@ -1441,7 +1445,7 @@ export function mount(canvas, opts = {}) {
     facesAt = now;
     if (document.fonts.size === faces) return;
     faces = document.fonts.size;
-    if ([...document.fonts].some((f) => f.status === "loaded" && /Geist Mono/.test(f.family))) refresh();
+    if ([...document.fonts].some((f) => f.status === "loaded" && /Geist Mono/.test(f.family))) newFont();
   }
   const onRestored = () => { noiseTile = null; refresh(); }; // the GPU lost what it held, the kept layers with it
   canvas.addEventListener("contextrestored", onRestored);
