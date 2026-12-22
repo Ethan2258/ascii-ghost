@@ -253,6 +253,7 @@ try {
         document.body.append(canvas);
         const sky = mount(canvas, { gpu, theme: light ? "light" : "dark" });
         sky.warm(light);
+        for (let i = 0; gpu && i < 40 && sky.stats().renderer !== "webgl"; i++) await new Promise((r) => setTimeout(r, 100)); // made once the page has settled
         sky.simulate(6);
         const by = sky.stats().renderer;
         const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;

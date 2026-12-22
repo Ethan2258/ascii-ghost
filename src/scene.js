@@ -298,9 +298,10 @@ export function mount(canvas, opts = {}) {
       noiseTile = document.createElement("canvas");
       noiseTile.width = noiseTile.height = 128;
       const nx = noiseTile.getContext("2d"), im = nx.createImageData(128, 128), d = im.data;
+      const r = rec ? rng(seed + 9) : Math.random; // a recording comes out the same every time
       for (let i = 0; i < d.length; i += 4) {
-        d[i] = d[i + 1] = d[i + 2] = Math.random() < 0.5 ? 0 : 255;
-        d[i + 3] = (Math.random() * 7) | 0;
+        d[i] = d[i + 1] = d[i + 2] = r() < 0.5 ? 0 : 255;
+        d[i + 3] = (r() * 7) | 0;
       }
       nx.putImageData(im, 0, 0);
     }
@@ -317,7 +318,8 @@ export function mount(canvas, opts = {}) {
   let warming = 0;
   function prewarm() {
     if (rec) return;
-    const run = ++warming, idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+    // with a time limit: a page that fills every frame is never idle, and it needs the glyph layer most
+    const run = ++warming, idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 500 }) : (f) => setTimeout(f, 200);
     const jobs = [() => cache(THEMES[P.key]), () => cache(THEMES[P.key === "dark" ? "light" : "dark"]), () => {
       if (fade) return;
       const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height;
@@ -333,13 +335,21 @@ export function mount(canvas, opts = {}) {
     idle(next);
   }
 
+  /** Paint everything that is kept afresh: the font it was drawn with, or the GPU's memory, has changed. */
+  function refresh() {
+    if (dead || !dens) return;
+    caches = {}; layerFor = null;
+    dropBacks();
+    prewarm();
+  }
+
   function makeLayer() { if (!rec && !dead && opts.gpu !== false) layer ??= glyphLayer() || false; }
 
   /** The WebGL glyph layer, laid out for this size and font. */
   function setLayer() {
     if (dead || !dens) return;
     const key = `${canvas.width}x${canvas.height}@${dpr}`;
-    if (layerFor === key || layerSlow > 4) return;
+    if (layerFor === key) return;
     makeLayer();
     if (!layer) return;
     layer.setup({ width: canvas.width, height: canvas.height, dpr, cols, rows, cw, ch, font: font(), chars: CHARS });
@@ -1140,10 +1150,10 @@ export function mount(canvas, opts = {}) {
     if (!c) return false;
     const t0 = performance.now();
     targetCtx.drawImage(c, 0, 0);
-    // Taking the layer over is instant between two GPU canvases. If the 2D canvas is not one, each
-    // frame waits for a copy: give the layer up for good.
-    layerSlow = performance.now() - t0 > 3 ? layerSlow + 1 : Math.max(0, layerSlow - 0.2);
-    if (layerSlow > 4) { layer.free(); layer = false; }
+    // Taking the layer over is instant between two GPU canvases. If the 2D canvas is not one, every
+    // frame waits for a copy: after thirty such in a row, give the layer up for good.
+    layerSlow = performance.now() - t0 > 3 ? layerSlow + 1 : 0;
+    if (layerSlow >= 30) { layer.free(); layer = false; }
     return true;
   }
 
@@ -1293,7 +1303,7 @@ export function mount(canvas, opts = {}) {
     return blendThemes(fade.from, fade.to, fadedTo(fade));
   }
   function drawScene(t) {
-    if (dead) return;
+    if (dead || !dens) return;
     paintTheme(ctx, themeAt(), t);
     if (!fade) dropBacks(P.key);
   }
@@ -1421,11 +1431,11 @@ export function mount(canvas, opts = {}) {
   const boxObserver = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
   if (boxObserver) boxObserver.observe(canvas);
   addEventListener("resize", onResize); // devicePixelRatio changes (zoom) do not resize the box
-  if (document.fonts && document.fonts.ready) {
-    // the cached layers and the glyphs are drawn with the page's font: again, if it came only now
-    const had = document.fonts.check(font());
-    document.fonts.ready.then(() => { if (dead || had) return; caches = {}; dropBacks(); layerFor = null; prewarm(); });
-  }
+  // The kept layers and the glyphs are drawn with the page's font: again, whenever that arrives.
+  const onFont = (e) => { if (!e.fontfaces || e.fontfaces.some((f) => /Geist Mono/.test(f.family))) refresh(); };
+  if (document.fonts) document.fonts.addEventListener("loadingdone", onFont);
+  const onRestored = () => { noiseTile = null; refresh(); }; // the GPU lost what it held, the kept layers with it
+  canvas.addEventListener("contextrestored", onRestored);
 
   // Out of sight -- scrolled away, or display:none -- it neither steps nor draws.
   let inView = true;
@@ -1517,7 +1527,7 @@ export function mount(canvas, opts = {}) {
      *  palette (ease-in-out sine; CSS cubic-bezier(.37, 0, .63, 1)) while the ghosts keep moving. */
     setTheme: changeTheme,
     /** Paint a theme's static layers now (if the idle prewarm has not yet), so switching never stalls. */
-    warm(light) { if (dens && !dead) { cache(THEMES[light ? "light" : "dark"]); setLayer(); } },
+    warm(light) { if (dens && !dead) cache(THEMES[light ? "light" : "dark"]); },
     /** Stop for good: the loop, a theme switch under way, the observers and every listener; and give
      *  back the memory of the kept layers. */
     destroy() {
@@ -1528,6 +1538,8 @@ export function mount(canvas, opts = {}) {
       caches = {}; dropBacks();
       if (layer) layer.free();
       layer = false;
+      if (document.fonts) document.fonts.removeEventListener("loadingdone", onFont);
+      canvas.removeEventListener("contextrestored", onRestored);
       cancelAnimationFrame(raf);
       clearTimeout(resizeTimer);
       boxObserver?.disconnect();
@@ -1538,6 +1550,6 @@ export function mount(canvas, opts = {}) {
       removeEventListener("pointerdown", onDown);
     },
     /** Our own time per frame in ms over the last 120, and what draws the characters. */
-    stats() { const a = [...frameTimes].sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)], renderer: layer && layerFor ? "webgl" : "2d" }; },
+    stats() { const a = [...frameTimes].sort((x, y) => x - y); return { median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)], renderer: layer && layerFor && layer.ready ? "webgl" : "2d" }; },
   };
 }

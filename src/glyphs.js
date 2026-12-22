@@ -131,7 +131,7 @@ export function glyphLayer() {
    *  ([r, g, b, a] each, 0..255 and 0..1). shade is how far each cell lies in the vignette (0..255),
    *  edge the colour that has there. Returns the canvas, or null if it cannot draw. */
   function draw(n, cell, char, colour, palette, shade, edge) {
-    if (!ready || gl.isContextLost()) return null;
+    if (!usable()) return null;
     const { cols, x, y } = grid, variants = x.parts.length;
     for (let m = 0, h = 0, b = 4; m < n; m++, h += 4, b += BYTES) {
       const k = cell[m], j = (k / cols) | 0, i = k - j * cols;
@@ -157,5 +157,8 @@ export function glyphLayer() {
     canvas.width = canvas.height = 0;
   }
 
-  return { setup, draw, free };
+  /** Can it draw right now? */
+  const usable = () => ready && !gl.isContextLost();
+
+  return { setup, draw, free, get ready() { return usable(); } };
 }
