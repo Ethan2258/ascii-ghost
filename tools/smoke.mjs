@@ -278,6 +278,95 @@ try {
     await page.close();
   }
 
+  // A page so busy that the browser never calls it idle must still get its WebGL layer: that is where
+  // it is needed most.
+  {
+    const { page } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const idle = window.requestIdleCallback, getContext = HTMLCanvasElement.prototype.getContext;
+      window.requestIdleCallback = (f, o) => (o && o.timeout ? setTimeout(f, o.timeout) : 0);
+      let asked = false;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...a) { if (kind === "webgl2") asked = true; return getContext.call(this, kind, ...a); };
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, {});
+      for (let i = 0; i < 50 && !asked; i++) await new Promise((r) => setTimeout(r, 100));
+      sky.destroy(); canvas.remove();
+      window.requestIdleCallback = idle; HTMLCanvasElement.prototype.getContext = getContext;
+      return { asked, chromium: !!navigator.userAgentData };
+    });
+    check(r.asked || !r.chromium, "a page that is never idle still sets up the WebGL layer");
+    await page.close();
+  }
+
+  // The layers drawn with the page's font are drawn again when it arrives after the scene was mounted,
+  // and when the GPU has lost them.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      let paints = 0;
+      const createPattern = CanvasRenderingContext2D.prototype.createPattern; // once for each static layer painted
+      CanvasRenderingContext2D.prototype.createPattern = function (...a) { paints++; return createPattern.apply(this, a); };
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, {});
+      await new Promise((r) => setTimeout(r, 2500));
+      const settled = paints;
+      const face = new FontFace("Geist Mono", "url(./fonts/geist-mono-latin-400-normal.woff2)", { weight: "600" });
+      document.fonts.add(face); await face.load();
+      await new Promise((r) => setTimeout(r, 1500));
+      const font = paints - settled;
+      canvas.dispatchEvent(new Event("contextrestored"));
+      await new Promise((r) => setTimeout(r, 1500));
+      const lost = paints - settled - font;
+      sky.destroy(); canvas.remove(); CanvasRenderingContext2D.prototype.createPattern = createPattern;
+      return { settled, font, lost };
+    });
+    check(r.settled > 0 && r.font > 0, `the page's font arriving late repaints the static layers (${r.font})`);
+    check(r.lost > 0, `a restored canvas repaints the static layers (${r.lost})`);
+    check(errors.length === 0, `late font: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // Mounted while hidden, the canvas has no size yet: every method must bear it.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const { mount } = await import("./src/scene.js");
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:none";
+      document.body.append(canvas);
+      const sky = mount(canvas, {}), threw = [];
+      for (const [name, f] of Object.entries({ redraw: () => sky.redraw(), simulate: () => sky.simulate(0.1), measure: () => sky.measure(), warm: () => sky.warm(true), setTheme: () => sky.setTheme(true, { duration: 100 }), debug: () => sky.debug(), stats: () => sky.stats() })) {
+        try { f(); } catch (e) { threw.push(name); }
+      }
+      canvas.style.display = "block";
+      await new Promise((r) => setTimeout(r, 600));
+      const width = canvas.width;
+      sky.destroy(); canvas.remove();
+      return { threw, width };
+    });
+    check(r.threw.length === 0 && r.width === 320, `embed: mounted without a size, nothing throws (${r.threw.join(", ") || "ok"})`);
+    check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The same frame recorded twice is the same picture.
+  {
+    const shots = [];
+    for (let i = 0; i < 2; i++) {
+      const { page } = await open("./?record=320,120,8,24&theme=dark", { width: 320, height: 120 });
+      await page.waitForFunction(() => window.__sky);
+      shots.push(await page.evaluate(async () => { await document.fonts.ready; return window.__sky.frame(3); }));
+      await page.close();
+    }
+    check(shots[0] === shots[1], "record: the same frame comes out the same each time");
+  }
+
   // Record mode: tools/record.mjs takes frames 0..n-1 in order. They must differ from one another,
   // and the loop must close: frame 0 rendered again after the last frame stays far closer to the
   // first frame 0 than two neighbouring frames are to each other (afterimages make it not exact).
