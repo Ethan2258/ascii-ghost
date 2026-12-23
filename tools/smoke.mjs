@@ -57,6 +57,17 @@ const usesFont = (worker) => worker.evaluate(async () => {
   return used !== "" && draw(used) === draw(used.replace(/ui-monospace.*/, "serif"));
 });
 
+/** Count, in self.slowCopies, the frames in which the WebGL picture took over 3 ms to take over. */
+const countSlowCopies = (worker) => worker.evaluate(() => {
+  const P = OffscreenCanvasRenderingContext2D.prototype, { drawImage } = P;
+  self.slowCopies = 0;
+  P.drawImage = function (source, ...at) {
+    const t0 = performance.now();
+    drawImage.call(this, source, ...at);
+    if (performance.now() - t0 > 3 && source instanceof OffscreenCanvas && source.getContext("webgl2")) self.slowCopies++;
+  };
+});
+
 try {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     const at = `${viewport.width}px`;
@@ -68,6 +79,8 @@ try {
     check(thread === "worker", `${at}: it runs in the worker (${thread})`);
     check(thread === "worker" && (await usesFont(page.workers()[0])), `${at}: its glyphs are Geist Mono`);
 
+    await countSlowCopies(page.workers()[0]);
+
     const before = await page.evaluate(() => document.documentElement.dataset.theme);
     await page.click(".light");
     await page.waitForTimeout(700);
@@ -77,10 +90,16 @@ try {
     }));
     check(after.theme !== before && after.checked === String(after.theme === "light"), `${at}: theme switch ${before} -> ${after.theme}`);
 
+    // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
+    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js" + window.version)).glyphLayer());
+    const layer = await page.waitForFunction(async (gpu) => { const { renderer } = await window.ghostRealm.stats(); return (!gpu || renderer === "webgl") && renderer; }, gpu, { timeout: 5000 })
+      .then((r) => r.jsonValue(), () => "never webgl");
+    check(layer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${layer})`);
+
     // #/projects is the ground below: everything in it drawn, and nothing in the way of the words.
     await page.click('a[href="#/projects"]');
     await page.waitForFunction(() => document.querySelector(".dirt").textContent.length > 1000, null, { timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(1300);
+    await page.waitForFunction(() => Math.abs(document.querySelector(".soil").getBoundingClientRect().top) < 4, null, { timeout: 5000 }).catch(() => {}); // it scrolls there smoothly
     const below = await page.evaluate(() => ({
       top: document.querySelector(".soil").getBoundingClientRect().top,
       blank: [...document.querySelectorAll("[data-find]")].filter((el) => !el.textContent.trim()).map((el) => el.dataset.find),
@@ -91,11 +110,10 @@ try {
     await page.waitForFunction(() => scrollY === 0, null, { timeout: 5000 }).catch(() => {});
     check((await page.evaluate(() => scrollY)) === 0, `${at}: and back up`);
 
-    // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
-    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js" + window.version)).glyphLayer());
-    await page.waitForFunction(async (gpu) => !gpu || (await window.ghostRealm.stats()).renderer === "webgl", gpu, { timeout: 5000 }).catch(() => {});
+    // The scene may give WebGL up for good, but only where taking the picture over is slow (drawLayer).
     const stats = await page.evaluate(() => window.ghostRealm.stats());
-    check(stats.renderer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${stats.renderer})`);
+    const slow = await page.workers()[0].evaluate(() => self.slowCopies);
+    check(!gpu || stats.renderer === "webgl" || slow >= 30, `${at}: it keeps to WebGL unless that is slow (${stats.renderer}, ${slow} slow copies)`);
     check(Number.isFinite(stats.median), `${at}: frames are being stepped (median ${stats.median?.toFixed(2)} ms)`);
     check(errors.length === 0, `${at}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
@@ -318,6 +336,7 @@ try {
   // With a GPU the glyphs are drawn by WebGL in one call; without one, by fillText. Same picture.
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 900, height: 600 }, 1.25);
+    await page.waitForFunction(() => window.__sky); // the page's own scene, before it can draw from the seeded Math.random below
     const r = await page.evaluate(async () => {
       const { mount } = await import("./src/scene.js" + window.version);
       await document.fonts.load('600 11px "Geist Mono"');
