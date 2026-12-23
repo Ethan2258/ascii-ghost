@@ -2,10 +2,11 @@
 
 字符拼成的鬼域：灰黑的墓地、枯树和低伏的雾，幽灵在页面上四处飘荡、忽隐忽现。指针停太久，它们会转过头来看你；点一下，就吓跑了。
 
-在线：<https://ghost.deawie.com>
+在线：<https://ghost.deawie.com>。第一句话说的是幽灵此刻真在做的事；往下滚就进到土里，做过的项目按日期一层层埋着，越深越早。
 
 - 纯 ES Module + 单个 `<canvas>`，无构建、无依赖
 - `src/scene.js` 场景、渲染与幽灵的来去；`src/wraith.js` 幽灵的形状（密度场，脸是挖空的）；`src/glyphs.js` 用显卡批量画字符；`src/util.js` 噪声与工具函数
+- 页面自己的两样：`src/tell.js` 把幽灵的状态（`debug()` 里的心情、位置）说成两句话；`src/soil.js` 用字符画地下的土层、树根和每个项目的「出土物」，都是静止的文字，只在宽度变化时重画
 - 本站的场景在 Web Worker 里画（OffscreenCanvas），页面主线程不用等它，机器再慢，点击和滚动也不卡：`src/realm.js` 在页面侧转发画布大小、文字位置和指针，`src/realm-worker.js` 在 worker 里原样运行 `scene.js`。浏览器不支持、worker 起不来，或是 Safari 时，自动回到主线程画
 - 幽灵数量随时间起伏：会从边缘飘进来、淡入、游荡，再溶解或飘走；移动时留下残影，闪烁时字符行会错位
 - 天空、墓碑和暗角每个主题只绘制一次，雾叠在上面一起保留，每秒分条重算 12 遍
@@ -43,6 +44,12 @@ sky.destroy();        // 停掉动画、观察器和所有事件监听
 - `mount(canvas, { gpu: false })`：不用 WebGL，字符一律用 `fillText` 画；默认在 Chromium 且有显卡时用 WebGL，`sky.stats().renderer` 返回当前用的是 `webgl` 还是 `2d`
 - `mount(canvas, { maxDpr: 1 })`：最高按几倍像素密度绘制，默认 2；也可以传函数，每次尺寸变化时重新读取，例如手机上取 1 省电
 
+## 往土里埋一个项目
+
+在 `index.html` 的 `.soil` 里照着现有的 `<li>` 加一条：`datetime` 写仓库的创建日期，`--days` 是和上一层隔了多少天，`--below` 是比同层第一件早几天，`data-find` 选一件 `src/soil.js` 里 `FINDS` 画好的东西（或自己写一个：输入 -1 到 1 的坐标，返回 0 到 1 的浓度）。地面上那行字里的件数也要改。
+
+改了页面或 `src/tell.js` 里的字，运行 `python3 tools/font.py ZhuqueFangsong-Regular.ttf` 重新裁字体，再把 `index.html` 里字体的 `?v=` 加一，不然新字会显示成别的字体。
+
 本地预览：
 
 ```bash
@@ -53,8 +60,8 @@ python -m http.server 8899
 
 改了 `src/` 就运行 `node tools/version.mjs`，它更新脚本地址里的 `?v=`。浏览器和 Cloudflare 会把脚本缓存几小时，版本号让访客拿到的要么全是旧文件，要么全是新文件。忘了运行时，快速检查会报错。部署时先把全部文件传到旁边的目录，再整目录一次替换；逐个覆盖会让 Cloudflare 把旧内容缓存在新地址下。
 
-完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来（在 worker 里，用对字体；worker 被拦截时退回主线程）、没有控制台报错、主题切换和路由正常、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、改尺寸不闪空白、WebGL 和 `fillText` 画出的字符一致、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
+完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来（在 worker 里，用对字体；worker 被拦截时退回主线程）、没有控制台报错、主题切换正常、能进到土里再回来、第一句话和幽灵的状态对得上、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、改尺寸不闪空白、WebGL 和 `fillText` 画出的字符一致、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
 
 录制主页动图：打开 `index.html?record=1320,450,240,24&theme=dark`，调用 `window.__sky.frame(i)` 逐帧取 PNG（`tools/record.mjs`），再用 `tools/encode.py` 编码为无缝循环的 WebP。
 
-布局与思路参考 [stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond)。字体 Geist Mono（SIL OFL 1.1，见 `fonts/GEIST-LICENSE`）。
+场景的思路最初参考 [stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond)。字体 Geist Mono 和[朱雀仿宋](https://github.com/TrionesType/zhuque)（都是 SIL OFL 1.1，见 `fonts/`）。

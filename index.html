@@ -2,11 +2,12 @@
 <html lang="zh-CN" data-theme="dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="ASCII 鬼域：字符拼成的幽灵在灰雾里飘，会好奇地凑近指针，点一下就吓跑。">
+<meta name="description" content="字符拼成的鬼域：幽灵在雾里飘，停住指针会凑过来，点一下就吓跑。往下是土，埋着 Ethan 做过的东西，越深越早。">
 <meta name="theme-color" content="#060808">
 <link rel="icon" href="./favicon.svg?v=ghost" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="./src/realm.js?v=5978ab97">
+<link rel="preload" href="./fonts/zhuque-page.woff2?v=1" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="./src/realm.js?v=58984d34">
 <script>
   try {
     var stored = localStorage.getItem("theme");
@@ -15,180 +16,239 @@
     if (new URLSearchParams(location.search).has("record")) document.documentElement.dataset.record = "";
   } catch (e) {}
 </script>
-<title>Ethan · Ghost Realm</title>
+<title>鬼域 · Ethan</title>
 <style>
-  /* Geist Mono by Vercel, SIL OFL 1.1 — see fonts/GEIST-LICENSE. */
+  /* Geist Mono by Vercel and Zhuque Fangsong by TrionesType, both SIL OFL 1.1: see fonts/. */
   @font-face { font-family: "Geist Mono"; src: url("./fonts/geist-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Zhuque"; src: url("./fonts/zhuque-page.woff2?v=1") format("woff2"); font-weight: 400; font-display: swap; }
 
   /* registered as colours so a theme switch blends them smoothly, in step with the scene */
-  @property --background-color { syntax: "<color>"; inherits: true; initial-value: #060808; }
-  @property --foreground-color { syntax: "<color>"; inherits: true; initial-value: #e9e9ec; }
-  @property --accent { syntax: "<color>"; inherits: true; initial-value: #b9bcc4; }
+  @property --sky { syntax: "<color>"; inherits: true; initial-value: #060808; }
+  @property --ink { syntax: "<color>"; inherits: true; initial-value: #e4eae7; }
+  @property --fire { syntax: "<color>"; inherits: true; initial-value: #b9ecd6; }
   :root {
-    --theme-fade: 560ms cubic-bezier(.37, 0, .63, 1); /* the scene uses the same time and ease-in-out sine */
-    transition: --background-color var(--theme-fade), --foreground-color var(--theme-fade), --accent var(--theme-fade);
-    --background-color: #060808;
-    --foreground-color: #e9e9ec;
-    --accent: #b9bcc4;
-    --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo,
-            "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", monospace;
+    --fade: 560ms cubic-bezier(.37, 0, .63, 1); /* the scene uses the same time and ease-in-out sine */
+    transition: --sky var(--fade), --ink var(--fade), --fire var(--fade);
+    --sky: #060808;
+    --ink: #e4eae7;
+    --fire: #b9ecd6;     /* phosphorus */
+    --bone: #b4beba;     /* words in the ground: it is dark there by day as well */
+    --type: "Zhuque", "FangSong", "STFangsong", "Songti SC", serif;
+    --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
+    --side: max(20px, 5.6vw);
     color-scheme: dark;
   }
-  :root[data-theme="light"] {
-    --background-color: #b8bfbd;
-    --foreground-color: #111413;
-    --accent: #3d4442;
-    color-scheme: light;
+  :root[data-theme="light"] { --sky: #c3cac7; --ink: #101413; --fire: #1f4d3f; color-scheme: light; }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  body { position: relative; margin: 0; overflow-x: hidden; background: #030404; color: var(--ink); font: 18px/1.75 var(--type);
+         -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+  h1, h2, h3, p, ul, pre { margin: 0; padding: 0; font: inherit; }
+  ul { list-style: none; }
+  a, button { color: inherit; font: inherit; text-decoration: none; }
+  button { padding: 0; border: 0; background: none; cursor: pointer; }
+  :focus-visible { outline: 1px dashed var(--fire); outline-offset: 6px; }
+  .soil :focus-visible { outline-color: #b9ecd6; }
+  .soil ::selection { background: #2c4a40; }
+
+  /* ── above ground ──────────────────────────────────────────────────────── */
+  .realm { position: relative; height: 100vh; height: 100svh; min-height: 320px; overflow: hidden; background: var(--sky); }
+  #sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* The scene's ground runs into the page's. By day it is a little lighter near the surface: a layer
+     of its own that fades in and out, since repainting this much earth on every frame would show. */
+  .realm::before, .realm::after { content: ""; position: absolute; z-index: 1; inset: auto 0 0; height: 5.5%; background: linear-gradient(transparent, #050707); pointer-events: none; }
+  .realm::before { background: linear-gradient(transparent, #161b1b); }
+  .soil::before { content: ""; position: absolute; inset: 0 0 auto; height: 1300px; background: linear-gradient(#161b1b, #101514 50%, transparent); pointer-events: none; }
+  .realm::before, .realm::after, .soil::before { will-change: opacity; transition: opacity var(--fade); }
+  :root[data-theme="dark"] .realm::before, :root[data-theme="dark"] .soil::before, :root[data-theme="light"] .realm::after { opacity: 0; }
+  /* a soft halo in the sky's colour keeps a line readable when a ghost drifts behind it; two layers,
+     no more: they are redrawn on every frame while the light changes */
+  .realm header, .now { text-shadow: 0 0 3px var(--sky), 0 0 14px var(--sky); }
+  .realm header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: baseline; padding: 26px var(--side); font-size: 19px; }
+  .realm header :is(a, button) { padding: 8px 0; }
+  .realm header :is(a, button):hover { color: var(--fire); }
+  :root[data-theme="dark"] .day, :root[data-theme="light"] .night { display: none; }
+
+  .now { position: relative; z-index: 1; width: fit-content; max-width: 100%; padding: clamp(102px, 14vh, 150px) var(--side) 0; }
+  .count { font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; }
+  .doing { display: block; min-height: 1.5em; }
+  .how { margin-top: 1em; font-size: clamp(17px, 1.35vw, 20px); line-height: 1.8; opacity: .82; }
+  .touch { display: none; }
+  @media (hover: none), (pointer: coarse) { .touch { display: inline; } .mouse { display: none; } }
+
+  .down { position: absolute; z-index: 2; left: var(--side); bottom: max(14px, 1.9%); padding: 4px 0; color: var(--bone); font-size: clamp(16px, 1.3vw, 19px); line-height: 1.5; }
+  .down:hover { color: #b9ecd6; }
+
+  /* ── below ─────────────────────────────────────────────────────────────── */
+  .soil { scroll-margin-top: -2px; /* wholly past the scene, so that it rests */ position: relative; padding: clamp(64px, 7vw, 104px) var(--side) 0; color: var(--bone); background: linear-gradient(#050707, #0a0e0d 30%, #0a0e0d 70%, #030404); }
+  .dirt, .roots { position: absolute; inset: 0; overflow: hidden; font: 400 12px/14px var(--mono); white-space: pre; color: #a9b3af; opacity: .27; pointer-events: none; user-select: none; contain: strict; }
+  .roots { top: -56px; opacity: .55; mask-image: linear-gradient(transparent, #000 110px); }
+  .who, .layer, .deep { position: relative; }
+  .who { width: fit-content; max-width: 40em; }
+  .who h2 { margin-bottom: .3em; font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; color: #e4eae7; }
+
+  .layer { margin-top: calc(var(--days) * 3.6px + 44px); padding: 64px 0 0 13.5vw; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 4vw; align-items: start; }
+  .layer li { grid-column: var(--at); margin-top: calc(var(--below, 0) * 32px); }
+  .when { position: absolute; left: 0; top: calc(64px + var(--below, 0) * 32px); font-size: 17px; line-height: 1.6; opacity: .78; }
+  .same-month span, .again { display: none; }
+  .layer a { display: block; width: fit-content; max-width: 25em; }
+  .layer pre { width: fit-content; margin: 0 0 10px; font: 400 10px/11px var(--mono); color: #9aa7a2; transition: color .25s; user-select: none; }
+  .layer h3 { font-size: clamp(22px, 1.75vw, 27px); line-height: 1.35; color: #e4eae7; transition: color .25s; overflow-wrap: anywhere; }
+  .layer p { margin-top: 6px; font-size: 17px; line-height: 1.7; }
+  .layer a:is(:hover, :focus-visible) :is(h3, pre) { color: #b9ecd6; }
+
+  .deep { margin-top: clamp(130px, 13vw, 200px); padding-bottom: 34px; }
+  .deep .quiet { width: fit-content; font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; color: #e4eae7; }
+  .deep footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 40px; margin-top: clamp(64px, 7vw, 110px); font-size: 16px; }
+  .deep footer p { width: fit-content; }
+  .deep footer a { white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+  .deep footer a:hover { color: #b9ecd6; }
+
+  @media (max-width: 1000px) { /* each with its date above it */
+    .layer { padding-left: 0; grid-template-columns: repeat(2, 1fr); gap: 56px 6vw; }
+    .layer li { grid-column: auto; margin-top: 0; }
+    .when, .again { display: block; position: static; width: fit-content; margin-bottom: 14px; }
+    .same-month span { display: inline; }
   }
-  :focus-visible { outline: 1px solid color-mix(in srgb, var(--foreground-color) 45%, transparent);
-                   outline-offset: 3px; border-radius: 2px; }
-  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-  @media (forced-colors: active) { #sky { display: none; } }
-
-  html, body { margin: 0; height: 100%; background: var(--background-color);
-               color: var(--foreground-color); overflow: hidden;
-               -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-  body { font-family: var(--mono); }
-  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
-  :root[data-record] :is(nav, main) { display: none; }
-  :root[data-record] canvas { inset: auto; top: 0; left: 0; }
-
-  nav { position: fixed; inset-inline: 0; top: 0; z-index: 30; display: flex; justify-content: center;
-        align-items: center; gap: 32px; padding-top: 32px; font-size: 13px; line-height: 1; }
-  nav a { position: relative; padding: 4px 2px; color: inherit; text-decoration: none; opacity: .64; transition: opacity .15s; }
-  nav a:hover, nav a[aria-current] { opacity: 1; }
-  nav a[aria-current]::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: 0; height: 1px; background: currentColor; opacity: .55; }
-  nav button { display: inline-flex; align-items: center; justify-content: center; margin: -12px; padding: 12px;
-               border: 0; background: none; color: inherit; opacity: .64; cursor: pointer; line-height: 1;
-               transition: opacity .15s, transform .25s cubic-bezier(.22, 1, .36, 1); }
-  nav button:hover, nav button:focus-visible { opacity: 1; outline: none; }
-  nav button:active { transform: scale(.88); }
-  nav button svg { display: block; }
-  nav button .moon { display: none; }
-  :root[data-theme="light"] nav button .moon { display: block; }
-  :root[data-theme="light"] nav button .sun { display: none; }
-
-  @media (prefers-reduced-motion: reduce) { :root { transition: none; } }
-
-  /* a soft halo in the page colour keeps text readable when a ghost drifts behind it */
-  nav, .quote, .intro, .entries li { text-shadow: 0 1px 2px var(--background-color), 0 0 8px var(--background-color), 0 0 18px var(--background-color); }
-  main { position: relative; z-index: 20; height: 100%; pointer-events: none; }
-  main :is(a, button, .cite) { pointer-events: auto; }
-  /* switching views: a quick fade and a small lift, opacity and transform only (no blur), so it
-     runs on the compositor and never drags */
-  .view { position: absolute; inset: 0; display: flex; opacity: 0; visibility: hidden;
-          transform: translateY(5px); will-change: opacity, transform; pointer-events: none;
-          transition: opacity .14s cubic-bezier(.22, 1, .36, 1), transform .14s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .14s; }
-  .view:not([data-active]) * { pointer-events: none !important; }
-  .view[data-active] { opacity: 1; visibility: visible; transform: none;
-                       transition: opacity .22s cubic-bezier(.22, 1, .36, 1) .02s, transform .24s cubic-bezier(.22, 1, .36, 1) .02s; }
-
-  .hero { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 40px;
-          padding: 32px 24px 8rem; box-sizing: border-box; }
-  .quote { margin: 0; font-size: 14px; line-height: 1.625; letter-spacing: .02em; opacity: .6; }
-  .intro { max-width: 54rem; font-size: 15px; line-height: max(22px, 3vh); }
-  .intro h1, .intro p { margin: 0; font-size: inherit; font-weight: 400; }
-  .intro .socials { margin: 13px 0 0; }
-  .moonword { color: var(--accent); }
-
-  .cite { position: relative; }
-  .cite > a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px;
-              text-decoration-color: color-mix(in srgb, var(--foreground-color) 35%, transparent); }
-  .cite > a:hover, .cite > a:focus-visible { text-decoration-color: currentColor; }
-  .card { position: absolute; left: -10px; bottom: calc(100% + 8px); z-index: 40; width: 252px;
-          display: flex; flex-direction: column; gap: 1px; padding: 10px 12px; border-radius: 10px;
-          background: color-mix(in srgb, var(--foreground-color) 9%, var(--background-color));
-          border: 1px solid color-mix(in srgb, var(--foreground-color) 15%, transparent);
-          box-shadow: 0 14px 34px color-mix(in srgb, #000 30%, transparent);
-          font-size: 12px; line-height: 1.45; text-align: left;
-          opacity: 0; transform: translateY(4px); pointer-events: none;
-          transition: opacity .14s ease, transform .14s ease; }
-  .cite:hover .card, .cite:focus-within .card { opacity: 1; transform: none; }
-  .card b { font-size: 13px; font-weight: 400; }
-  .card .role { opacity: .7; }
-  .card .summary { margin-top: 4px; opacity: .55; }
   @media (max-width: 640px) {
-    .card { position: fixed; left: 12px; right: 12px; bottom: 12px; width: auto; transform: translateY(8px); }
+    .layer { margin-top: calc(var(--days) * 2px + 36px); padding-top: 48px; grid-template-columns: 1fr; gap: 52px; }
   }
+  @media (max-height: 560px) { .down { bottom: 7px; padding: 0; font-size: 15px; } .now { padding-top: 76px; } .count { font-size: 26px; } .how { margin-top: .4em; font-size: 16px; } }
+  @media (prefers-reduced-motion: reduce) { :root, .realm::before, .realm::after, .soil::before { transition: none; } html { scroll-behavior: auto; } }
+  @media (forced-colors: active) { #sky, .dirt, .roots { display: none; } }
 
-  .ink { color: inherit; text-decoration: underline; text-decoration-thickness: 1px;
-         text-underline-offset: 5px;
-         text-decoration-color: color-mix(in srgb, var(--foreground-color) 35%, transparent);
-         opacity: .6; transition: opacity .15s, text-decoration-color .15s; }
-  .ink:hover, .ink:focus-visible { opacity: 1; text-decoration-color: currentColor; }
-  .sep { opacity: .4; }
-
-  .cursor { display: inline-block; width: .55em; height: 1em; margin-left: .25em;
-            transform: translateY(.15em); background: var(--accent);
-            animation: blink 1.2s steps(1) infinite; }
-  @keyframes blink { 0%, 49% { opacity: 1 } 50%, 100% { opacity: 0 } }
-  @media (prefers-reduced-motion: reduce) { .cursor { animation: none } .card { transition: none } }
-
-  .list { height: 100%; width: 100%; padding: 120px 24px 6rem; box-sizing: border-box; overflow-y: auto; pointer-events: auto; scrollbar-width: none; }
-  .entries { margin: 0; padding: 0; list-style: none; font-size: 16px; line-height: 1.7; }
-  .entries li { margin-bottom: 22px; }
-  .entries li::before { content: "•"; margin-right: .6em; color: var(--accent); }
-  .entries .ink { opacity: .98; font-weight: 500; letter-spacing: .01em; }
-  .entries .desc { display: block; margin-top: 2px; margin-left: 1.25em; font-size: 14.5px; line-height: 1.68; opacity: .88; max-width: 42rem; }
-
-  @media (min-width: 1024px) {
-    .hero, .list { padding-left: 12vw; padding-right: 12vw; }
-  }
-  @media (max-height: 720px) {
-    .hero { gap: 24px; padding-top: 5rem; padding-bottom: 3rem; }
-  }
+  /* ?record=…: nothing but the canvas, at its own size */
+  :root[data-record] { background: none; }
+  :root[data-record] :is(header, .now, .down, .soil) { display: none; }
+  :root[data-record] .realm { height: auto; min-height: 0; overflow: visible; }
+  :root[data-record] .realm::before, :root[data-record] .realm::after { display: none; }
+  :root[data-record] #sky { inset: auto; top: 0; left: 0; }
 </style>
 
 <body>
-<canvas id="sky" aria-hidden="true"></canvas>
+<div class="realm" id="/">
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <header data-sky-avoid>
+    <h1><a href="#/">鬼域</a></h1>
+    <button type="button" class="light" role="switch" aria-checked="false" aria-label="白天"><span class="night">天亮</span><span class="day">天黑</span></button>
+  </header>
+  <main class="now" data-sky-avoid>
+    <p class="count"><span class="many">这里有幽灵。</span><span class="doing">各飘各的。</span></p>
+    <p class="how"><span class="mouse">停住指针，它们会凑过来。<br>点一下，近处的会吓跑。</span><span class="touch">点一下，近处的会吓跑，<br>好奇的会凑过来看。</span></p>
+  </main>
+  <a class="down" href="#/projects">往下是土，埋着九样东西 ↓</a>
+</div>
 
-<nav data-sky-avoid aria-label="Main">
-  <a href="#/">realm</a>
-  <a href="#/projects">projects</a>
-  <button type="button" role="switch" aria-checked="false" aria-label="Light theme">
-    <svg class="sun" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="4.6" fill="currentColor"/>
-      <g stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-        <path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3M4.8 4.8l2.1 2.1M17.1 17.1l2.1 2.1M19.2 4.8l-2.1 2.1M6.9 17.1l-2.1 2.1"/>
-      </g>
-    </svg>
-    <svg class="moon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M20.4 15.6A9 9 0 0 1 8.4 3.6a9 9 0 1 0 12 12Z"/>
-    </svg>
-  </button>
-</nav>
+<section class="soil" id="/projects">
+  <pre class="dirt" aria-hidden="true"></pre>
+  <pre class="roots" aria-hidden="true"></pre>
 
-<main>
-  <section class="view" data-view="realm" data-active>
-    <div class="hero">
-      <blockquote class="quote" data-sky-avoid>they never left,<br>they only went quiet<span class="cursor"></span></blockquote>
-      <div class="intro" data-sky-avoid>
-        <h1>你好，我是 Ethan。</h1>
-        <p>在 GitHub 上边做边学，遇到喜欢的项目会点个 Star。</p>
-        <p>写用户脚本、规则集和探针主题，全部项目在 <a class="ink" href="#/projects">projects</a>。</p>
-        <p>别让指针停太久——它们会转过头来看你。</p>
-        <p class="socials">
-          <a class="ink" href="https://github.com/Ethan2258" target="_blank" rel="noopener noreferrer">github</a><span class="sep"> / </span><a class="ink" href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noopener noreferrer">source</a>
-        </p>
-      </div>
-    </div>
-  </section>
+  <div class="who" data-clear>
+    <h2>你好，我是 Ethan。</h2>
+    <p>在 GitHub 上边做边学，遇到喜欢的项目会点个 Star。</p>
+    <p>做过的东西按日子埋在这里，越深越早。</p>
+  </div>
 
-  <section class="view" data-view="projects">
-    <div class="list">
-      <ul class="entries" data-sky-avoid>
-        <li><a class="ink" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noopener noreferrer">monitor-theme-Glyphscape</a><span class="desc">字景 · Glyphscape（原墨池 · Inkpond）— Monitor 探针主题：锦鲤池塘与幽灵鬼域两种字符场景可切换、点阵地球仪、人民币/美元价格与剩余价值。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/Nodeseek-max" target="_blank" rel="noopener noreferrer">Nodeseek-max</a><span class="desc">NodeSeek / DeepFlood 增强用户脚本：圆角主题、阅读与回复、通知与侧栏，适配 iPhone Safari + Userscripts。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/sub-store" target="_blank" rel="noopener noreferrer">sub-store</a><span class="desc">Sub-Store 黑白灰风格前端与可选登录网关（密码 / Passkey）。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/egern-seekly" target="_blank" rel="noopener noreferrer">egern-seekly</a><span class="desc">NodeSeek → Seekly 跳转模块（支持 Egern / Surge / Loon / Stash / 小火箭）。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/rules" target="_blank" rel="noopener noreferrer">rules</a><span class="desc">为 sing-box 和 Egern 自动维护的精简规则集（NodeSeek、WebRTC、Telegram），定时同步上游。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/ou-image-hosting" target="_blank" rel="noopener noreferrer">ou-image-hosting</a><span class="desc">欧记图床的分支：以视觉体验为核心的自托管图床与图片资产管理平台。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/themes" target="_blank" rel="noopener noreferrer">themes</a><span class="desc">Monitor 公开状态页的主题列表与在线预览（分支）。</span></li>
-        <li><a class="ink" href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noopener noreferrer">ascii-ghost</a><span class="desc">就是这一页：字符拼成的鬼域，和不肯离开的它们。</span></li>
-      </ul>
-    </div>
-  </section>
-</main>
+  <!-- One .layer for each bed of earth. --days: how long before the bed above; --below: how many days an
+       item is older than the first beside it, which is also how much deeper it lies; --at: its column.
+       The dates are the repositories' own. -->
+  <ul class="layer" style="--days: 6">
+    <li style="--at: 2">
+      <time class="when" datetime="2026-12-02" data-clear><span>十二月</span>二日</time>
+      <a data-clear href="https://github.com/Ethan2258/telegram-discord-themes" target="_blank" rel="noopener noreferrer">
+        <pre data-find="cloud" aria-hidden="true"></pre>
+        <h3>telegram-discord-themes</h3>
+        <p>Discord 的复古雨云和黄昏两款渐变主题，搬到了 Telegram：安卓、iOS、桌面都有。</p>
+      </a>
+    </li>
+  </ul>
+
+  <ul class="layer" style="--days: 18">
+    <li style="--at: 1">
+      <time class="when" datetime="2026-11-14" data-clear><span>十一月</span>十四日</time>
+      <a data-clear href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noopener noreferrer">
+        <pre data-find="ghost" aria-hidden="true"></pre>
+        <h3>ascii-ghost</h3>
+        <p>就是上面那片鬼域：字符拼成的幽灵，和不肯离开的它们。</p>
+      </a>
+    </li>
+    <li style="--at: 2; --below: 1">
+      <time class="when same-month" datetime="2026-11-13" data-clear><span>十一月</span>十三日</time>
+      <a data-clear href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noopener noreferrer">
+        <pre data-find="globe" aria-hidden="true"></pre>
+        <h3>monitor-theme-Glyphscape</h3>
+        <p>Monitor 探针主题：锦鲤和幽灵两种字符场景，点阵地球仪，三网延迟，双币折算。</p>
+      </a>
+    </li>
+    <li style="--at: 3; --below: 1">
+      <time class="when again" datetime="2026-11-13" data-clear><span>十一月</span>十三日</time>
+      <a data-clear href="https://github.com/Ethan2258/themes" target="_blank" rel="noopener noreferrer">
+        <pre data-find="fan" aria-hidden="true"></pre>
+        <h3>themes</h3>
+        <p>Monitor 公开状态页的主题列表与在线预览（分支）。</p>
+      </a>
+    </li>
+  </ul>
+
+  <ul class="layer" style="--days: 7">
+    <li style="--at: 3">
+      <time class="when" datetime="2026-11-07" data-clear><span>十一月</span>七日</time>
+      <a data-clear href="https://github.com/Ethan2258/egern-seekly" target="_blank" rel="noopener noreferrer">
+        <pre data-find="arrow" aria-hidden="true"></pre>
+        <h3>egern-seekly</h3>
+        <p>从 NodeSeek 跳到 Seekly 的模块，支持 Egern、Surge、Loon、Stash 和小火箭。</p>
+      </a>
+    </li>
+  </ul>
+
+  <ul class="layer" style="--days: 37">
+    <li style="--at: 1">
+      <time class="when" datetime="2026-10-01" data-clear><span>十月</span>一日</time>
+      <a data-clear href="https://github.com/Ethan2258/Nodeseek-max" target="_blank" rel="noopener noreferrer">
+        <pre data-find="bubble" aria-hidden="true"></pre>
+        <h3>Nodeseek-max</h3>
+        <p>NodeSeek 和 DeepFlood 的增强用户脚本：圆角主题、阅读与回复、通知与侧栏，适配 iPhone Safari。</p>
+      </a>
+    </li>
+  </ul>
+
+  <ul class="layer" style="--days: 5">
+    <li style="--at: 1">
+      <time class="when" datetime="2026-09-26" data-clear><span>九月</span>二十六日</time>
+      <a data-clear href="https://github.com/Ethan2258/sub-store" target="_blank" rel="noopener noreferrer">
+        <pre data-find="key" aria-hidden="true"></pre>
+        <h3>sub-store</h3>
+        <p>黑白灰的 Sub-Store 前端重制版，附带 Rust 写的登录网关（密码 / Passkey）。</p>
+      </a>
+    </li>
+    <li style="--at: 2; --below: 2">
+      <time class="when same-month" datetime="2026-09-24" data-clear><span>九月</span>二十四日</time>
+      <a data-clear href="https://github.com/Ethan2258/rules" target="_blank" rel="noopener noreferrer">
+        <pre data-find="slips" aria-hidden="true"></pre>
+        <h3>rules</h3>
+        <p>给 sing-box 和 Egern 的精简规则集（NodeSeek、WebRTC、Telegram），自动维护。</p>
+      </a>
+    </li>
+    <li style="--at: 3; --below: 2">
+      <time class="when again" datetime="2026-09-24" data-clear><span>九月</span>二十四日</time>
+      <a data-clear href="https://github.com/Ethan2258/ou-image-hosting" target="_blank" rel="noopener noreferrer">
+        <pre data-find="frame" aria-hidden="true"></pre>
+        <h3>ou-image-hosting</h3>
+        <p>欧记图床的分支：自托管的图床与图片资产管理平台。</p>
+      </a>
+    </li>
+  </ul>
+
+  <div class="deep">
+    <p class="quiet" data-clear>它们没有走，<br>只是安静了。</p>
+    <footer>
+      <p data-clear><a href="#/">回到地面</a></p>
+      <p data-clear><a href="https://github.com/Ethan2258" target="_blank" rel="noopener noreferrer">GitHub</a>，<a href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noopener noreferrer">这一页的代码</a>，另一片墓地在 <a href="https://deawie.com">deawie.com</a></p>
+    </footer>
+  </div>
+</section>
 
 <!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; node tools/version.mjs renews it -->
-<script type="module" src="./src/main.js?v=5978ab97"></script>
+<script type="module" src="./src/main.js?v=58984d34"></script>
