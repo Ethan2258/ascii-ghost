@@ -17,9 +17,9 @@
 //   mount(canvas, { record: { width, height, frames, fps } })     deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=5978ab97";
-import { wraithAt, poseWraith } from "./wraith.js?v=5978ab97";
-import { glyphLayer } from "./glyphs.js?v=5978ab97";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=58984d34";
+import { wraithAt, poseWraith } from "./wraith.js?v=58984d34";
+import { glyphLayer } from "./glyphs.js?v=58984d34";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -1532,7 +1532,7 @@ export function mount(canvas, opts = {}) {
   return {
     /** Testing: run the live simulation for `sec` seconds at once (also when the tab is hidden). */
     simulate(sec, dt = 1 / 60) { for (let t = 0; t < sec; t += dt) advance(dt, false); drawScene(time); },
-    debug() { return ghosts.map((g) => ({ k: g.kind, x: g.x | 0, y: g.y | 0, mood: g.mood || "wander", vis: +g.vis.toFixed(2),
+    debug() { return ghosts.map((g) => ({ k: g.kind, x: g.x | 0, y: g.y | 0, mood: g.mood || "wander", vis: +g.vis.toFixed(2), scared: g.startle > 0.3,
       bend: g.spine ? Math.atan2(g.spine[0][0] - g.spine[3][0], g.spine[3][1] - g.spine[0][1]) - g.tilt : undefined })); }, // how far the shoulders swing from the head's axis
     measure,
     /** Draw right now, so a view transition captures the new theme. */

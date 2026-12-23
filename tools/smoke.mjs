@@ -2,9 +2,10 @@
 // Serve the repository first (python -m http.server 8899). Needs playwright-core and a
 // Chromium; CHROME=/path/to/chrome picks the binary (CI uses the runner's Google Chrome).
 //
-// Checks the live page (draws from its worker, no console errors, theme switch, routing; and on
-// the page's own thread when the worker cannot start), the embedding API that other pages vendor
-// (mount with fps / maxDpr / leftTree, destroy) and that the record mode stays a deterministic loop.
+// Checks the live page (draws from its worker, no console errors, theme switch, the ground below, the
+// lines that tell what the ghosts are doing; and on the page's own thread when the worker cannot
+// start), the embedding API that other pages vendor (mount with fps / maxDpr / leftTree, destroy) and
+// that the record mode stays a deterministic loop.
 import { chromium } from "playwright-core";
 
 const url = process.argv[2] || "http://127.0.0.1:8899/";
@@ -64,21 +65,27 @@ try {
     check(thread === "worker" && (await usesFont(page.workers()[0])), `${at}: its glyphs are Geist Mono`);
 
     const before = await page.evaluate(() => document.documentElement.dataset.theme);
-    await page.click("nav button");
+    await page.click(".light");
     await page.waitForTimeout(700);
     const after = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
-      checked: document.querySelector("nav button").getAttribute("aria-checked"),
+      checked: document.querySelector(".light").getAttribute("aria-checked"),
     }));
     check(after.theme !== before && after.checked === String(after.theme === "light"), `${at}: theme switch ${before} -> ${after.theme}`);
 
-    await page.click('nav a[href="#/projects"]');
-    await page.waitForTimeout(300);
-    const routed = await page.evaluate(() => ({
-      active: document.querySelector("[data-view][data-active]")?.dataset.view,
-      title: document.title,
+    // #/projects is the ground below: everything in it drawn, and nothing in the way of the words.
+    await page.click('a[href="#/projects"]');
+    await page.waitForFunction(() => document.querySelector(".dirt").textContent.length > 1000, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1300);
+    const below = await page.evaluate(() => ({
+      top: document.querySelector(".soil").getBoundingClientRect().top,
+      blank: [...document.querySelectorAll("[data-find]")].filter((el) => !el.textContent.trim()).map((el) => el.dataset.find),
+      wide: document.documentElement.scrollWidth > innerWidth,
     }));
-    check(routed.active === "projects" && routed.title.endsWith("projects"), `${at}: #/projects shows the project list`);
+    check(Math.abs(below.top) < 4 && !below.blank.length && !below.wide, `${at}: #/projects goes below ground (${JSON.stringify(below)})`);
+    await page.click('.deep a[href="#/"]');
+    await page.waitForFunction(() => scrollY === 0, null, { timeout: 5000 }).catch(() => {});
+    check((await page.evaluate(() => scrollY)) === 0, `${at}: and back up`);
 
     // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
     const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js")).glyphLayer());
@@ -222,21 +229,37 @@ try {
     await page.close();
   }
 
-  // The project list scrolls inside the page: the ghosts must fade under the text where it is now.
+  // The first lines tell what the ghosts are doing: in the right words, and as it happens. When the
+  // words change, the scene must read again where they are.
   {
-    const { page } = await open("./#/projects", { width: 390, height: 500 });
-    await page.waitForFunction(() => window.ghostRealm);
-    await page.waitForTimeout(300);
-    const n = await page.evaluate(async () => {
-      const list = document.querySelector(".list"), seen = [];
-      const rect = Range.prototype.getClientRects;
-      Range.prototype.getClientRects = function () { seen.push(list.scrollTop); return rect.call(this); };
-      list.scrollTop = 120;
-      await new Promise((r) => setTimeout(r, 200));
-      Range.prototype.getClientRects = rect;
-      return seen.filter((y) => y > 0).length;
+    const { page, errors } = await open("./", { width: 1280, height: 800 });
+    const words = await page.evaluate(async () => {
+      const { tell } = await import("./src/tell.js");
+      const g = (mood, more) => ({ k: "wraith", x: 100, y: 100, vis: 1, mood, ...more });
+      const say = (list, last) => { const t = tell(list, 1280, 800, last); return t.count + t.doing; };
+      return [say([]), say([g("wander")]), say([g("wander"), g("linger"), g("wail")]), say([g("linger"), g("linger")]), say([g("wail"), g("hover")], "wail"),
+        say([g("wander"), g("wander", { x: -50 }), g("wander", { vis: 0.1 }), g("wander")]), say([g("linger", { scared: true }), g("wander")])];
     });
-    check(n > 0, "390px: scrolling the project list re-reads where the text is");
+    const wanted = ["现在一只也看不见。等一会儿。", "现在有一只在。它自己在飘。", "现在有三只在。有一只在看你。", "现在有两只在。都在看你。", "现在有两只在。有一只停在半空，四处看。",
+      "现在有两只在。各飘各的。", "现在有两只在。有一只被你吓跑了。"];
+    check(words.join() === wanted.join(), `the lines say what is going on${words.join() === wanted.join() ? "" : ": " + words.join(" ")}`);
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker");
+    await page.evaluate(() => window.ghostRealm.simulate(6));
+    const spot = await page.evaluate(async () => {
+      const rect = Range.prototype.getClientRects;
+      window.reads = 0;
+      Range.prototype.getClientRects = function () { window.reads++; return rect.call(this); };
+      const free = (g) => g.vis > 0.5 && document.elementFromPoint(g.x, g.y)?.id === "sky";
+      const g = (await window.ghostRealm.debug()).find(free);
+      return g && [g.x, g.y];
+    });
+    if (spot) await page.mouse.click(...spot);
+    const told = await page.waitForFunction(() => /吓跑/.test(document.querySelector(".doing").textContent), null, { timeout: 3000 }).then(() => true, () => false);
+    await page.waitForTimeout(200);
+    const reads = await page.evaluate(() => window.reads);
+    check(!!spot && told, `a click on a ghost is told at once (${spot})`);
+    check(reads > 0, `the scene reads the new words' place (${reads})`);
+    check(errors.length === 0, `the lines: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
   }
 
@@ -248,7 +271,7 @@ try {
     await page.reload();
     await page.waitForFunction(() => window.ghostRealm);
     const r = await page.evaluate(() => {
-      const button = document.querySelector("nav button"), seen = [];
+      const button = document.querySelector(".light"), seen = [];
       for (let i = 0; i < 2; i++) { button.click(); seen.push(`${document.documentElement.dataset.theme}/${localStorage.getItem("theme")}`); }
       return seen.join(" ");
     });

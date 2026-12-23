@@ -1,7 +1,7 @@
 // A ghost's head and face, as a density field: shape space is in head radii, origin at the
 // centre of the head, y down. 1 is solid, 0 empty. The head is a hooded wisp of smoke, narrower
 // at the crown, flowing seamlessly into the shroud spine. The face is cut out as deep hollows.
-import { clamp, smoothstep } from "./util.js?v=5978ab97";
+import { clamp, smoothstep } from "./util.js?v=58984d34";
 
 // [eye x, eye y, eye half-width, eye half-height, eye slant, mouth y, mouth half-width, mouth half-height]
 // slant > 0 droops the outer corner (sorrow), < 0 lifts it (anger)
