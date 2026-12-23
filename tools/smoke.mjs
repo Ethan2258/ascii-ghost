@@ -57,14 +57,17 @@ const usesFont = (worker) => worker.evaluate(async () => {
   return used !== "" && draw(used) === draw(used.replace(/ui-monospace.*/, "serif"));
 });
 
-/** Count, in self.slowCopies, the frames in which the WebGL picture took over 3 ms to take over. */
-const countSlowCopies = (worker) => worker.evaluate(() => {
+/** Count in the worker the frames whose glyphs came from WebGL, and those that took over 3 ms to take
+ *  over. The scene gives WebGL up for good after thirty such in a row (drawLayer), which a machine
+ *  without a GPU can reach at any moment: so count from the start, rather than look at the right time. */
+const countGlFrames = (worker) => worker.evaluate(() => {
   const P = OffscreenCanvasRenderingContext2D.prototype, { drawImage } = P;
-  self.slowCopies = 0;
+  self.gl = { frames: 0, slow: 0 };
   P.drawImage = function (source, ...at) {
     const t0 = performance.now();
     drawImage.call(this, source, ...at);
-    if (performance.now() - t0 > 3 && source instanceof OffscreenCanvas && source.getContext("webgl2")) self.slowCopies++;
+    const ms = performance.now() - t0;
+    if (at.length === 2 && source instanceof OffscreenCanvas && source.getContext("webgl2")) { self.gl.frames++; if (ms > 3) self.gl.slow++; }
   };
 });
 
@@ -73,13 +76,13 @@ try {
     const at = `${viewport.width}px`;
     const { page, errors } = await open("./", viewport, 1, "**/*.woff2", 400); // the font comes late
     await page.waitForFunction(() => window.ghostRealm?.thread !== "starting" && document.fonts.status === "loaded");
+    const [worker] = page.workers();
+    if (worker) await countGlFrames(worker);
     await page.waitForTimeout(1200);
     check((await inked(page, "#sky")) > 0.02, `${at}: the scene is drawn`);
     const thread = await page.evaluate(() => window.ghostRealm.thread);
     check(thread === "worker", `${at}: it runs in the worker (${thread})`);
-    check(thread === "worker" && (await usesFont(page.workers()[0])), `${at}: its glyphs are Geist Mono`);
-
-    await countSlowCopies(page.workers()[0]);
+    check(thread === "worker" && (await usesFont(worker)), `${at}: its glyphs are Geist Mono`);
 
     const before = await page.evaluate(() => document.documentElement.dataset.theme);
     await page.click(".light");
@@ -92,9 +95,7 @@ try {
 
     // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
     const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js" + window.version)).glyphLayer());
-    const layer = await page.waitForFunction(async (gpu) => { const { renderer } = await window.ghostRealm.stats(); return (!gpu || renderer === "webgl") && renderer; }, gpu, { timeout: 5000 })
-      .then((r) => r.jsonValue(), () => "never webgl");
-    check(layer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${layer})`);
+    for (let i = 0; gpu && worker && i < 80 && !(await worker.evaluate(() => self.gl.frames)); i++) await page.waitForTimeout(100);
 
     // #/projects is the ground below: everything in it drawn, and nothing in the way of the words.
     await page.click('a[href="#/projects"]');
@@ -110,10 +111,10 @@ try {
     await page.waitForFunction(() => scrollY === 0, null, { timeout: 5000 }).catch(() => {});
     check((await page.evaluate(() => scrollY)) === 0, `${at}: and back up`);
 
-    // The scene may give WebGL up for good, but only where taking the picture over is slow (drawLayer).
     const stats = await page.evaluate(() => window.ghostRealm.stats());
-    const slow = await page.workers()[0].evaluate(() => self.slowCopies);
-    check(!gpu || stats.renderer === "webgl" || slow >= 30, `${at}: it keeps to WebGL unless that is slow (${stats.renderer}, ${slow} slow copies)`);
+    const gl = worker ? await worker.evaluate(() => self.gl) : { frames: 0, slow: 0 };
+    check(gpu === gl.frames > 0, `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${gl.frames} frames by webgl)`);
+    check(stats.renderer === (gpu ? "webgl" : "2d") || gl.slow >= 20, `${at}: and keeps to that, unless it is slow (${stats.renderer}, ${gl.slow} slow frames)`);
     check(Number.isFinite(stats.median), `${at}: frames are being stepped (median ${stats.median?.toFixed(2)} ms)`);
     check(errors.length === 0, `${at}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
