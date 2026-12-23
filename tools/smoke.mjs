@@ -10,6 +10,9 @@ import { chromium } from "playwright-core";
 
 const url = process.argv[2] || "http://127.0.0.1:8899/";
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+// The tests import the same addresses as the page. Without its ?v= a cache in front of the live site
+// may hand out a file from the day before.
+const version = /src\/main\.js(\?v=\w+)?/.exec(await (await fetch(url)).text())?.[1] ?? "";
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failures.push(what); };
 
@@ -17,6 +20,7 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 async function open(path, viewport, deviceScaleFactor = 1, files = null, delay = 0) {
   const page = await browser.newPage({ viewport, deviceScaleFactor });
   if (files) await page.route(files, (route) => (delay ? setTimeout(() => route.continue().catch(() => {}), delay) : route.abort()));
+  await page.addInitScript((v) => { window.version = v; }, version);
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -88,7 +92,7 @@ try {
     check((await page.evaluate(() => scrollY)) === 0, `${at}: and back up`);
 
     // The worker must have the glyph layer wherever a page of its own would (with a GPU, in Chromium).
-    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js")).glyphLayer());
+    const gpu = await page.evaluate(async () => !!(await import("./src/glyphs.js" + window.version)).glyphLayer());
     await page.waitForFunction(async (gpu) => !gpu || (await window.ghostRealm.stats()).renderer === "webgl", gpu, { timeout: 5000 }).catch(() => {});
     const stats = await page.evaluate(() => window.ghostRealm.stats());
     check(stats.renderer === (gpu ? "webgl" : "2d"), `${at}: the worker draws glyphs with ${gpu ? "webgl" : "2d"} (${stats.renderer})`);
@@ -126,7 +130,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 }, 2);
     const result = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const canvas = Object.assign(document.createElement("canvas"), { id: "embed" });
       canvas.style.cssText = "position:fixed;left:40px;top:40px;width:480px;height:270px;display:block";
       document.body.append(canvas);
@@ -154,7 +158,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 }, 2);
     const fps = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
       document.body.append(canvas);
@@ -179,7 +183,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
     const blank = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
       document.body.append(canvas);
@@ -206,7 +210,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
     const r = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:block";
       document.body.append(canvas);
@@ -234,7 +238,7 @@ try {
   {
     const { page, errors } = await open("./", { width: 1280, height: 800 });
     const words = await page.evaluate(async () => {
-      const { tell } = await import("./src/tell.js");
+      const { tell } = await import("./src/tell.js" + window.version);
       const g = (mood, more) => ({ k: "wraith", x: 100, y: 100, vis: 1, mood, ...more });
       const say = (list, last) => { const t = tell(list, 1280, 800, last); return t.count + t.doing; };
       return [say([]), say([g("wander")]), say([g("wander"), g("linger"), g("wail")]), say([g("linger"), g("linger")]), say([g("wail"), g("hover")], "wail"),
@@ -287,7 +291,7 @@ try {
   {
     const { page } = await open("./?record=1,1,1,1", { width: 900, height: 600 });
     const bend = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const measure = (hz) => {
         let s = 11;
         const random = Math.random;
@@ -315,7 +319,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 900, height: 600 }, 1.25);
     const r = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       await document.fonts.load('600 11px "Geist Mono"');
       const shot = async (gpu, light) => {
         let s = 5;
@@ -359,7 +363,7 @@ try {
   {
     const { page } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
     const r = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const idle = window.requestIdleCallback, getContext = HTMLCanvasElement.prototype.getContext;
       window.requestIdleCallback = (f, o) => (o && o.timeout ? setTimeout(f, o.timeout) : 0);
       let asked = false;
@@ -382,7 +386,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
     const r = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       let paints = 0;
       const createPattern = CanvasRenderingContext2D.prototype.createPattern; // once for each static layer painted
       CanvasRenderingContext2D.prototype.createPattern = function (...a) { paints++; return createPattern.apply(this, a); };
@@ -419,7 +423,7 @@ try {
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
     const r = await page.evaluate(async () => {
-      const { mount } = await import("./src/scene.js");
+      const { mount } = await import("./src/scene.js" + window.version);
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;display:none";
       document.body.append(canvas);
