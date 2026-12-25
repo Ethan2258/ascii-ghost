@@ -9,6 +9,8 @@
 - 页面自己的两样：`src/tell.js` 把幽灵的状态（`debug()` 里的心情、位置）说成两句话；`src/soil.js` 用字符画地下的土层、树根和每个项目的「出土物」，都是静止的文字，只在宽度变化时重画
 - 本站的场景在 Web Worker 里画（OffscreenCanvas），页面主线程不用等它，机器再慢，点击和滚动也不卡：`src/realm.js` 在页面侧转发画布大小、文字位置和指针，`src/realm-worker.js` 在 worker 里原样运行 `scene.js`。浏览器不支持、worker 起不来，或是 Safari 时，自动回到主线程画
 - 幽灵数量随时间起伏：会从边缘飘进来、淡入、游荡，再溶解或飘走；移动时留下残影，闪烁时字符行会错位
+- 墓碑和枯树在最前面，幽灵从它们后面飘过，被光衬出剪影；闪电只照亮天空，剪影仍是黑的
+- 脸上的眼和嘴除了在字符里挖空，还补一层柔边的空洞，头只有八个字符宽时两只眼也分得开
 - 天空、墓碑和暗角每个主题只绘制一次，雾叠在上面一起保留，每秒分条重算 12 遍
 - 一帧的全部字符由 WebGL 一次画完，字形取自浏览器自己的 `fillText`，所以样子不变；没有显卡或不是 Chromium 时改用 `fillText`
 - 光晕先在小画布上平滑放大 3 倍，再只贴到有幽灵的区域
@@ -62,6 +64,6 @@ python -m http.server 8899
 
 完整检查：起好上面的本地服务后运行 `node tools/smoke.mjs`（需要 `playwright-core` 和 Chromium，`CHROME=` 指定浏览器路径）。它在真实浏览器里确认页面能画出来（在 worker 里，用对字体；worker 被拦截时退回主线程）、没有控制台报错、主题切换正常、能进到土里再回来、第一句话和幽灵的状态对得上、嵌入选项 `fps`、`maxDpr` 和 `destroy()` 有效、改尺寸不闪空白、WebGL 和 `fillText` 画出的字符一致、录制模式首尾帧能接上。每次推送和 PR 由 GitHub Actions 自动跑。
 
-录制主页动图：打开 `index.html?record=1320,450,240,24&theme=dark`，调用 `window.__sky.frame(i)` 逐帧取 PNG（`tools/record.mjs`），再用 `tools/encode.py` 编码为无缝循环的 WebP。
+录制主页动图：先 `node tools/record.mjs http://localhost:8899/ frames/dark "dark&embed"` 逐帧取 PNG，再 `python tools/encode.py frames/dark ghost-dark.webp` 编码为无缝循环的 WebP；浅色把 `dark` 换成 `light`。`embed` 换成 GitHub 的底色和专门的构图；第四个参数是 `宽,高,帧数,帧率[,像素倍率]`，默认 `1320,450,240,24`。
 
 场景的思路最初参考 [stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond)。字体 Geist Mono 和[朱雀仿宋](https://github.com/TrionesType/zhuque)（都是 SIL OFL 1.1，见 `fonts/`）。
