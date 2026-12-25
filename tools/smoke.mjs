@@ -4,8 +4,9 @@
 //
 // Checks the live page (draws from its worker, no console errors, theme switch, the ground below, the
 // lines that tell what the ghosts are doing; and on the page's own thread when the worker cannot
-// start), the embedding API that other pages vendor (mount with fps / maxDpr / leftTree, destroy) and
-// that the record mode stays a deterministic loop.
+// start), the embedding API that other pages vendor (mount with fps / maxDpr / leftTree, destroy), that
+// the graves stand in front of the ghosts and small faces stay readable, and that the record mode
+// stays a deterministic loop.
 import { chromium } from "playwright-core";
 
 const url = process.argv[2] || "http://127.0.0.1:8899/";
@@ -459,6 +460,94 @@ try {
     });
     check(r.threw.length === 0 && r.width === 320, `embed: mounted without a size, nothing throws (${r.threw.join(", ") || "ok"})`);
     check(errors.length === 0, `embed: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The graveyard stands in front of the ghosts: through a whole loop, with one sweeping past behind
+  // the big tree, nothing of a ghost shows on its trunk. And its outline is drawn as it is, at any
+  // height, in the dark theme too, not in blocks a character high.
+  {
+    const { page } = await open("./?record=1320,450,60,6&theme=light", { width: 1320, height: 450 });
+    const grab = (x, y, w, h, n) => page.evaluate(async ([x, y, w, h, n]) => {
+      const ctx = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        ctx.drawImage(await createImageBitmap(await (await fetch(window.__sky.frame(i))).blob()), -x, -y);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        out.push(Array.from({ length: w * h }, (_, k) => 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]));
+      }
+      return out;
+    }, [x, y, w, h, n]);
+    const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+    const drawn = () => page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
+    await drawn();
+    const frames = await grab(1100, 180, 140, 120, 60);
+    const usual = frames[0].map((_, k) => median(frames.map((f) => f[k])));
+    const trunk = [...usual.keys()].filter((k) => usual[k] < 50);
+    const stray = Math.max(...frames.map((f) => {
+      const off = trunk.map((k) => f[k] - usual[k]), mist = median(off);
+      return Math.max(...off.map((v) => Math.abs(v - mist)));
+    }));
+    check(trunk.length > 500 && stray < 25, `the ghosts pass behind the tree (at most ${stray.toFixed(0)}/255 off on ${trunk.length} px of its trunk)`);
+
+    await page.goto(new URL("./?record=1320,450,60,6&theme=dark", url).href);
+    await drawn();
+    const [px] = await grab(1240, 380, 60, 50, 1);
+    const crest = Array.from({ length: 60 }, (_, x) => { // where each column turns from sky to earth
+      const step = (y) => px[(y - 2) * 60 + x] + px[(y - 1) * 60 + x] - px[(y + 1) * 60 + x] - px[(y + 2) * 60 + x];
+      return Array.from({ length: 45 }, (_, i) => i + 2).reduce((a, y) => (step(y) > step(a) ? y : a), 2);
+    });
+    const heights = new Set([0, 1, 2, 3, 4, 5].map((i) => median(crest.slice(i * 10, i * 10 + 10)))).size;
+    check(heights >= 4, `the ground is smooth in the dark theme too (${heights} heights along its slope)`);
+    await page.close();
+  }
+
+  // On a phone a ghost's head is some eight characters wide: its two eyes must still read as two.
+  for (const theme of ["dark", "light"]) {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 390, height: 844 }, 2);
+    const clear = await page.evaluate(async (theme) => {
+      let s = 5; // the same ghosts every time
+      Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:390px;height:844px";
+      document.body.append(canvas);
+      await document.fonts.ready;
+      window.requestAnimationFrame = () => 0; // stepped by hand
+      const { mount } = await import("./src/scene.js" + window.version);
+      const sky = mount(canvas, { theme, gpu: false });
+      await new Promise((r) => setTimeout(r, 100));
+      const ctx = canvas.getContext("2d");
+      const mean = (x, y, r) => {
+        const d = ctx.getImageData((x - r) * 2, (y - r) * 2, r * 4, r * 4).data;
+        let sum = 0;
+        for (let i = 1; i < d.length; i += 4) sum += d[i];
+        return sum / (d.length / 4);
+      };
+      const seen = [];
+      for (let i = 0; i < 60; i++) {
+        sky.simulate(1.5, 1 / 30);
+        for (const g of sky.debug()) {
+          if (!g.eyes || g.vis < 0.7) continue;
+          const [[ax, ay], [bx, by]] = g.eyes, r = Math.max(2, Math.hypot(ax - bx, ay - by) * 0.12);
+          if (Math.min(ax, bx) < 12 || Math.max(ax, bx) > 378 || ay < 30 || ay > 600) continue;
+          const eyes = [mean(ax, ay, r), mean(bx, by, r)], between = mean((ax + bx) / 2, (ay + by) / 2, r);
+          seen.push(theme === "dark" ? between - Math.max(...eyes) : Math.min(...eyes) - between);
+        }
+      }
+      sky.destroy();
+      return { faces: seen.length, share: seen.filter((v) => v >= 12).length / seen.length };
+    }, theme);
+    check(clear.faces > 40 && clear.share > 0.85, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.share * 100)}% of ${clear.faces} faces)`);
+    check(errors.length === 0, `phone, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // A recording can be drawn at more pixels than it is laid out in.
+  {
+    const { page } = await open("./?record=320,120,8,24,1.5&theme=dark&embed", { width: 320, height: 120 });
+    await page.waitForFunction(() => window.__sky);
+    const size = await page.evaluate(async () => { const b = await createImageBitmap(await (await fetch(window.__sky.frame(0))).blob()); return [b.width, b.height].join("x"); });
+    check(size === "480x180", `record: scale 1.5 draws 320x120 at ${size}`);
     await page.close();
   }
 
