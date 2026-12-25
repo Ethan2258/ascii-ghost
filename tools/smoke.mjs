@@ -440,6 +440,32 @@ try {
     await page.close();
   }
 
+  // A GPU reset empties every canvas, the graves' outline with them: they must come back.
+  {
+    const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
+    const r = await page.evaluate(async () => {
+      const made = [], create = document.createElement;
+      document.createElement = function (...a) { const el = create.apply(this, a); if (a[0] === "canvas") made.push(el); return el; };
+      const { mount } = await import("./src/scene.js" + window.version);
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:600px;height:400px;display:block";
+      document.body.append(canvas);
+      const sky = mount(canvas, { theme: "light", gpu: false });
+      const earth = () => { sky.redraw(); const d = canvas.getContext("2d").getImageData(200, 385, 200, 10).data; let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i]; return Math.round(sum / (d.length / 4)); };
+      await new Promise((r) => setTimeout(r, 1000));
+      const before = earth();
+      for (const c of made) if (c !== canvas && c.width) c.width = c.width; // emptied
+      canvas.dispatchEvent(new Event("contextrestored"));
+      await new Promise((r) => setTimeout(r, 1500));
+      const after = earth();
+      sky.destroy(); canvas.remove(); document.createElement = create;
+      return { before, after };
+    });
+    check(r.before < 90 && Math.abs(r.after - r.before) < 12, `the graveyard is back after a GPU reset (its earth ${r.before}/255 before, ${r.after} after)`);
+    check(errors.length === 0, `GPU reset: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
   // Mounted while hidden, the canvas has no size yet: every method must bear it.
   {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 800, height: 600 });
@@ -505,8 +531,9 @@ try {
   // On a phone a ghost's head is some eight characters wide: its two eyes must still read as two.
   for (const theme of ["dark", "light"]) {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 390, height: 844 }, 2);
+    await page.waitForFunction(() => window.__sky); // the page's own scene has taken its random numbers
     const clear = await page.evaluate(async (theme) => {
-      let s = 5; // the same ghosts every time
+      let s = 0; // four runs, each with the same ghosts every time
       Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:fixed;left:0;top:0;width:390px;height:844px";
@@ -514,8 +541,6 @@ try {
       await document.fonts.ready;
       window.requestAnimationFrame = () => 0; // stepped by hand
       const { mount } = await import("./src/scene.js" + window.version);
-      const sky = mount(canvas, { theme, gpu: false });
-      await new Promise((r) => setTimeout(r, 100));
       const ctx = canvas.getContext("2d");
       const mean = (x, y, r) => {
         const d = ctx.getImageData((x - r) * 2, (y - r) * 2, r * 4, r * 4).data;
@@ -524,21 +549,43 @@ try {
         return sum / (d.length / 4);
       };
       const seen = [];
-      for (let i = 0; i < 60; i++) {
-        sky.simulate(1.5, 1 / 30);
-        for (const g of sky.debug()) {
-          if (!g.eyes || g.vis < 0.7) continue;
-          const [[ax, ay], [bx, by]] = g.eyes, r = Math.max(2, Math.hypot(ax - bx, ay - by) * 0.12);
-          if (Math.min(ax, bx) < 12 || Math.max(ax, bx) > 378 || ay < 30 || ay > 600) continue;
-          const eyes = [mean(ax, ay, r), mean(bx, by, r)], between = mean((ax + bx) / 2, (ay + by) / 2, r);
-          seen.push(theme === "dark" ? between - Math.max(...eyes) : Math.min(...eyes) - between);
+      for (let run = 1; run <= 4; run++) {
+        s = run * 7919;
+        const sky = mount(canvas, { theme, gpu: false });
+        await new Promise((r) => setTimeout(r, 100));
+        for (let i = 0; i < 25; i++) {
+          sky.simulate(1.5, 1 / 30);
+          for (const g of sky.debug()) {
+            if (!g.eyes || g.vis < 0.7) continue;
+            const [[ax, ay], [bx, by]] = g.eyes, r = Math.max(2, Math.hypot(ax - bx, ay - by) * 0.12);
+            if (Math.min(ax, bx) < 12 || Math.max(ax, bx) > 378 || ay < 30 || ay > 600) continue;
+            const eyes = [mean(ax, ay, r), mean(bx, by, r)], between = mean((ax + bx) / 2, (ay + by) / 2, r);
+            seen.push(theme === "dark" ? between - Math.max(...eyes) : Math.min(...eyes) - between);
+          }
         }
+        sky.destroy();
       }
-      sky.destroy();
       return { faces: seen.length, share: seen.filter((v) => v >= 12).length / seen.length };
     }, theme);
-    check(clear.faces > 40 && clear.share > 0.85, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.share * 100)}% of ${clear.faces} faces)`);
+    check(clear.faces > 40 && clear.share > 0.9, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.share * 100)}% of ${clear.faces} faces)`);
     check(errors.length === 0, `phone, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The recording loops without a jump: the last frame leads into the first as any frame into the next.
+  {
+    const { page } = await open("./?record=440,150,240,24&theme=dark&embed", { width: 440, height: 150 });
+    await page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
+    const step = await page.evaluate(async () => {
+      const ctx = new OffscreenCanvas(440, 150).getContext("2d", { willReadFrequently: true }), frames = [];
+      for (let i = 0; i < 240; i++) {
+        ctx.drawImage(await createImageBitmap(await (await fetch(window.__sky.frame(i))).blob()), 0, 0);
+        frames.push(ctx.getImageData(0, 0, 440, 150).data);
+      }
+      return frames.map((a, i) => { const b = frames[(i + 1) % 240]; let sum = 0; for (let k = 1; k < a.length; k += 4) sum += Math.abs(a[k] - b[k]); return sum / (a.length / 4); });
+    });
+    const seam = step.pop(), near = Math.max(...step.slice(0, 5), ...step.slice(-5));
+    check(seam < near * 1.5, `record: no jump where the loop closes (${seam.toFixed(2)} from the last frame to the first, at most ${near.toFixed(2)} in the frames around)`);
     await page.close();
   }
 
