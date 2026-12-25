@@ -7,7 +7,7 @@
 <link rel="icon" href="./favicon.svg?v=ghost" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/zhuque-page.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="./src/realm.js?v=58984d34">
+<link rel="modulepreload" href="./src/realm.js?v=e87db7be">
 <script>
   try {
     var stored = localStorage.getItem("theme");
@@ -67,7 +67,9 @@
      no more: they are redrawn on every frame while the light changes */
   .realm header, .now { text-shadow: 0 0 3px var(--sky), 0 0 14px var(--sky); }
   .realm header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: baseline; padding: 26px var(--side); font-size: 19px; }
-  .realm header :is(a, button) { padding: 8px 0; }
+  .realm header :is(a, button) { position: relative; padding: 8px 0; }
+  /* the sky is darkest up here: by day a patch of paler sky behind each word */
+  .realm header :is(a, button)::before { content: ""; position: absolute; z-index: -1; inset: -60px -150px; background: radial-gradient(closest-side, var(--sky), color-mix(in srgb, var(--sky) 62%, transparent) 30%, color-mix(in srgb, var(--sky) 18%, transparent) 65%, transparent); opacity: .34; pointer-events: none; }
   .realm header :is(a, button):hover { color: var(--fire); }
   :root[data-theme="dark"] .day, :root[data-theme="light"] .night { display: none; }
 
@@ -251,4 +253,4 @@
 </section>
 
 <!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; node tools/version.mjs renews it -->
-<script type="module" src="./src/main.js?v=58984d34"></script>
+<script type="module" src="./src/main.js?v=e87db7be"></script>

@@ -1,7 +1,7 @@
 // A ghost's head and face, as a density field: shape space is in head radii, origin at the
 // centre of the head, y down. 1 is solid, 0 empty. The head is a hooded wisp of smoke, narrower
 // at the crown, flowing seamlessly into the shroud spine. The face is cut out as deep hollows.
-import { clamp, smoothstep } from "./util.js?v=58984d34";
+import { clamp, smoothstep } from "./util.js?v=e87db7be";
 
 // [eye x, eye y, eye half-width, eye half-height, eye slant, mouth y, mouth half-width, mouth half-height]
 // slant > 0 droops the outer corner (sorrow), < 0 lifts it (anger)
@@ -45,7 +45,8 @@ export function poseWraith(p) {
 }
 
 /** The density at a point, for a pose from poseWraith. `wraithAt.hole` is how much eye or mouth was
- *  cut out there, `wraithAt.keep` what the same hollows leave of the shroud where it overlaps. */
+ *  cut out there, `wraithAt.keep` what the same hollows leave of the shroud where it overlaps, and
+ *  `wraithAt.full` the density without them. */
 export function wraithAt(p, x, y) {
   // Hooded cranium: slightly peaked at the crown, widening gently into the upper shroud
   const crown = y < 0 ? 1 - p.hood * smoothstep(0, -1.05, y) : 1 + 0.18 * smoothstep(0, 0.85, y);
@@ -64,7 +65,7 @@ export function wraithAt(p, x, y) {
     if (arm > d) d = arm;
   }
 
-  wraithAt.hole = 0; wraithAt.keep = 1;
+  wraithAt.hole = 0; wraithAt.keep = 1; wraithAt.full = d;
   if (d < 0.02 || p.face === false) return d;
   const before = d;
   let keep = 1;

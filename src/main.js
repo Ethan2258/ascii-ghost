@@ -1,19 +1,19 @@
 // The page around the scene: the theme switch (in-scene palette blend synced with CSS), the lines
 // that tell what the ghosts are doing, the ground below, and record mode. The scene itself runs in a
 // worker (realm.js), except in record mode, whose frame(i) hands back each picture at once.
-import { mountRealm } from "./realm.js?v=58984d34";
-import { tell } from "./tell.js?v=58984d34";
+import { mountRealm } from "./realm.js?v=e87db7be";
+import { tell } from "./tell.js?v=e87db7be";
 
 const canvas = document.getElementById("sky");
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
 
 if (params.has("record")) {
-  // ?record=1320,450,240,24[&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
+  // ?record=1320,450,240,24[,scale][&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
   // with &embed it is drawn on GitHub's README background colour, with no backdrop of its own.
-  const [width, height, frames, fps] = (params.get("record") || "").split(",").map(Number);
-  import("./scene.js?v=58984d34").then(({ mount }) => {
-    const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, embed: params.has("embed") } });
+  const [width, height, frames, fps, scale] = (params.get("record") || "").split(",").map(Number);
+  import("./scene.js?v=e87db7be").then(({ mount }) => {
+    const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, scale: scale || 1, embed: params.has("embed") } });
     sky.setTheme(params.get("theme") === "light");
     window.__sky = sky;
   });
@@ -59,7 +59,7 @@ if (params.has("record")) {
   watch(sky, remeasure);
 
   // Below ground nothing moves: it is laid out once the page above is up and running.
-  const below = () => import("./soil.js?v=58984d34").then(({ dig }) => dig(document.querySelector(".soil")));
+  const below = () => import("./soil.js?v=e87db7be").then(({ dig }) => dig(document.querySelector(".soil")));
   document.fonts.ready.then(() => (window.requestIdleCallback ? requestIdleCallback(below, { timeout: 600 }) : setTimeout(below, 200)));
 }
 

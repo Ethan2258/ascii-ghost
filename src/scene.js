@@ -1,7 +1,8 @@
 // ASCII ghost realm: a graveyard horizon in low fog, and wraiths drifting over it.
 // Everything moving is glyphs on one canvas grid. The wraiths are density fields with their
 // faces cut out, lit by a soft glow that follows their shape and leaving fading afterimages.
-// Static layers (sky, graves, vignette) are painted once per theme and size.
+// Static layers (sky, graves, vignette) are painted once per theme and size; the graves and the
+// trees are laid over the ghosts again, which so pass behind them.
 //
 //   mount(canvas, { theme: "dark" | "light" })                    live page
 //
@@ -14,12 +15,12 @@
 // display frame); maxDpr caps the pixel density drawn at (default 2), as a number
 // or a function read on each resize, e.g. 1 on phones. gpu: false draws the
 // characters with fillText even where WebGL would do (see glyphs.js).
-//   mount(canvas, { record: { width, height, frames, fps } })     deterministic seamless loop,
+//   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=58984d34";
-import { wraithAt, poseWraith } from "./wraith.js?v=58984d34";
-import { glyphLayer } from "./glyphs.js?v=58984d34";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=e87db7be";
+import { wraithAt, poseWraith } from "./wraith.js?v=e87db7be";
+import { glyphLayer } from "./glyphs.js?v=e87db7be";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -37,35 +38,35 @@ const THEMES = {
     page: [6, 8, 8], skyTop: [3, 4, 4], edge: [0, 0, 0, 0.92], sky: [34, 48, 43],
     fog: [108, 128, 118], ground: [3, 4, 4], groundEdge: [76, 94, 86],
     ghostLo: [66, 76, 74], ghostHi: [232, 240, 238], glow: [138, 154, 148], glowA: 0.46, blend: "lighter",
-    socket: [4, 6, 6], ripple: [170, 196, 186], flashC: [178, 198, 194], mist: [90, 112, 104, 0.46], whisper: [150, 168, 160],
+    socket: [4, 6, 6], socketA: 0.92, hollow: 0.65, ripple: [170, 196, 186], flashC: [178, 198, 194], mist: [90, 112, 104, 0.46], whisper: [150, 168, 160],
   },
   // light: a dead, overcast day; low grey-green light, darker overhead, near-black graves
   // under a heavy vignette, pale fog lying on the ground, and the ghosts as dark shadow
   light: {
     key: "light",
     page: [184, 191, 189], skyTop: [118, 128, 127], sky: [226, 231, 228], edge: [26, 32, 31, 0.5],
-    fog: [236, 241, 238], ground: [26, 31, 31], groundEdge: [92, 102, 100], smoothGround: true, mistAbove: true,
+    fog: [236, 241, 238], ground: [26, 31, 31], groundEdge: [92, 102, 100], mistAbove: true,
     // dark smoke, the page glowing through its hollow face
     ghostLo: [56, 64, 64], ghostHi: [8, 11, 11], glow: [78, 88, 88], glowA: 0.34, blend: "source-over", // a soft body of smoke under the glyphs
-    socket: [238, 243, 240], ripple: [24, 30, 30], mist: [242, 246, 244, 0.6], whisper: [40, 48, 47],
+    socket: [238, 243, 240], socketA: 0.55, hollow: 0.5, ripple: [24, 30, 30], mist: [242, 246, 244, 0.6], whisper: [40, 48, 47],
   },
 };
 // The README on GitHub's dark page: a blue-grey mist on the horizon that the graves and the tree
-// stand out against (picked out with a pale rim), fading into the page colour at every edge.
+// stand out against, fading into the page colour at every edge.
 THEMES.dark.embed = {
   ...THEMES.dark, key: "dark-embed", page: [13, 17, 23], skyTop: null, edge: [13, 17, 23, 1], sky: [44, 55, 68],
-  mist: [78, 94, 108, 0.42], ground: [4, 6, 9], groundEdge: [136, 150, 166], socket: [10, 14, 19],
+  mist: [78, 94, 108, 0.42], ground: [3, 5, 8], groundEdge: [70, 83, 98], socket: [10, 14, 19], hollow: 0.8,
   glow: [150, 168, 184], glowA: 0.52,
 };
 // The README on GitHub's white: no grey panel (it read as a smudge), just the ghosts as dark
 // smoke on white with the page showing through their faces, faint mist low down, and the graves
-// in dark glyphs, everything fading to white at the edges.
+// near black, everything fading to white at the edges.
 THEMES.light.embed = {
-  ...THEMES.light, key: "light-embed", glyphGround: true,
+  ...THEMES.light, key: "light-embed",
   page: [255, 255, 255], skyTop: null, sky: [218, 224, 223], edge: [255, 255, 255, 1],
-  fog: [138, 146, 146], mist: [140, 150, 150, 0.2], ground: [34, 39, 40], groundEdge: [112, 120, 122],
-  ghostLo: [86, 94, 96], ghostHi: [10, 13, 14], glow: [120, 128, 130], glowA: 0.3, blend: "source-over",
-  socket: [252, 254, 253],
+  fog: [138, 146, 146], mist: [140, 150, 150, 0.2], ground: [34, 39, 40], groundEdge: [150, 158, 160],
+  ghostLo: [70, 78, 80], ghostHi: [10, 13, 14], glow: [120, 128, 130], glowA: 0.3, blend: "source-over",
+  socket: [252, 254, 253], hollow: 0.9,
 };
 for (const t of [THEMES.dark, THEMES.light, THEMES.dark.embed, THEMES.light.embed]) {
   t.cssN = []; // [r, g, b, a] of each glyph colour
@@ -76,7 +77,7 @@ for (const t of [THEMES.dark, THEMES.light, THEMES.dark.embed, THEMES.light.embe
     t.cssN.push([...mixRgb(t.ghostLo, t.ghostHi, Math.pow(k, 0.75)), alpha]);
   }
   for (let i = 0; i < FL; i++) t.cssN.push([...t.fog, 0.04 + (i / (FL - 1)) * 0.5]);
-  t.cssN.push([...t.socket, 0.92]);
+  t.cssN.push([...t.socket, t.socketA]);
 }
 const SOCKET = GL + FL;
 
@@ -93,6 +94,7 @@ function blendThemes(A, B, k) {
     for (let i = 0; i < a.length; i++) o[i] = a[i] + (b[i] - a[i]) * k;
   }
   m.glowA = A.glowA + (B.glowA - A.glowA) * k;
+  m.hollow = A.hollow + (B.hollow - A.hollow) * k;
   m.mistAbove = (A.mistAbove ? 1 : 0) * (1 - k) + (B.mistAbove ? 1 : 0) * k;
   for (let i = 0; i < A.cssN.length; i++) {
     const a = A.cssN[i], b = B.cssN[i], o = m.cssN[i];
@@ -117,7 +119,7 @@ export function mount(canvas, opts = {}) {
   let P = THEMES[opts.theme === "light" ? "light" : "dark"];
 
   let W = 0, H = 0, S = 0, dpr = 1, cw = 9, ch = 12, cols = 0, rows = 0, horizon = 0;
-  let dens, trail, hole, ground, hillRow, avoid, gcols = 0, grows = 0, fogGrid;
+  let dens, trail, hole, face, ground, hillRow, avoid, gcols = 0, grows = 0, fogGrid;
   let shade, shadeGrid; // how far into the darkened edges each cell is, 0..255, and each fog point, 0..1
   let lowRow, lowGrid, hillFade, fogHash, fogCell, mistGrid; // worked out once per size, or with the fog
   let opB, opK, opC, counts, starts, order;
@@ -155,6 +157,10 @@ export function mount(canvas, opts = {}) {
   // a band at a time as the fog is worked out. Each band is a canvas of its own, because changing a
   // canvas that has just been drawn copies all of it. One set for the theme in use; during a switch, two.
   let backs = {}, bands = []; // bands: { from, to (fog rows), y, h (device pixels) }
+  // In front of the ghosts: the same backdrop cut to the outline of the ground, the graves and the
+  // trees, band by band, made when a ghost is behind one. Where there is none it changes nothing to be seen.
+  // For a recording, and while lightning lights the sky, all of it is cut anew each frame, into `cut`.
+  let fronts = {}, cut = null, outline = null, groundTile; // groundTile: the tiles with some of the outline in them
   let fogBand = -1, fogDue = 0; // the next band to work out (-1: all of them), and bands owed
   let tileCols = 0, tileRows = 0, tiles; // where the glow is, in coarse tiles
   let layer = null, layerFor = null, layerSlow = 0; // the WebGL glyph layer, once it is set up
@@ -163,15 +169,15 @@ export function mount(canvas, opts = {}) {
 
   function layout(w, h, ratio) {
     W = w; H = h; dpr = ratio; S = Math.min(W, H);
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
+    canvas.width = Math.max(1, Math.round(W * dpr));
+    canvas.height = Math.max(1, Math.round(H * dpr));
     cw = embed ? 9 : clamp(Math.round(W / 165), 6, 10);
     ch = Math.round(cw * 1.35);
     cols = Math.ceil(W / cw);
     rows = Math.ceil(H / ch);
     horizon = H * (H > W ? 0.92 : 0.9);
     const n = cols * rows;
-    dens = new Float32Array(n); trail = new Float32Array(n); hole = new Float32Array(n); avoid = new Float32Array(n);
+    dens = new Float32Array(n); trail = new Float32Array(n); hole = new Float32Array(n); face = new Float32Array(n); avoid = new Float32Array(n);
     opB = new Uint8Array(n); opK = new Uint32Array(n); opC = new Uint8Array(n); order = new Uint32Array(n);
     counts = new Uint32Array(GL + FL + 1); starts = new Uint32Array(GL + FL + 1);
     gcols = Math.ceil(cols / 2) + 2; grows = Math.ceil(rows / 2) + 2;
@@ -200,6 +206,8 @@ export function mount(canvas, opts = {}) {
     tileCols = Math.ceil(cols / TILE_X); tileRows = Math.ceil(rows / TILE_Y); tiles = new Uint8Array(tileCols * tileRows);
     layerFor = null;
     buildGround();
+    outline = null; groundTile = new Uint8Array(tiles.length);
+    for (let k = 0; k < n; k++) if (ground[k] > 0) groundTile[(((k / cols) | 0) / TILE_Y | 0) * tileCols + (((k % cols) / TILE_X) | 0)] = 1;
     caches = {};
     prewarm();
 
@@ -229,13 +237,29 @@ export function mount(canvas, opts = {}) {
     for (let i = 0; i < cols; i++) hillRow[i] = Math.floor(hill((i + 0.5) * cw) / ch);
   }
 
+  /** A branch from (x0, y0) to (x1, y1), bent toward (mx, my): it thins evenly from one width to the
+   *  other, so where it forks the next one carries on without a knuckle. */
+  function limb(g, x0, y0, mx, my, x1, y1, w0, w1) {
+    const n = 10, left = [], right = [];
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, v = 1 - u, w = lerp(w0, w1, u) / 2;
+      const x = v * v * x0 + 2 * v * u * mx + u * u * x1, y = v * v * y0 + 2 * v * u * my + u * u * y1;
+      const tx = v * (mx - x0) + u * (x1 - mx), ty = v * (my - y0) + u * (y1 - my), l = Math.hypot(tx, ty) || 1;
+      left.push([x - (ty / l) * w, y + (tx / l) * w]); right.push([x + (ty / l) * w, y - (tx / l) * w]);
+    }
+    g.beginPath();
+    for (const [x, y] of left.concat(right.reverse())) g.lineTo(x, y);
+    g.closePath(); g.fill();
+    g.beginPath(); g.arc(x0, y0, w0 / 2, 0, TAU); g.arc(x1, y1, w1 / 2, 0, TAU); g.fill();
+  }
+
   function paintGround(g) {
     g.fillStyle = "#fff"; g.strokeStyle = "#fff"; g.lineCap = "round";
     const r = rng(seed + 5);
     g.beginPath(); g.moveTo(0, H);
-    for (let x = 0; x <= W; x += 6) g.lineTo(x, hill(x));
+    for (let x = 0; x < W + 6; x += 6) g.lineTo(x, hill(x));
     g.lineTo(W, H); g.closePath(); g.fill();
-    const u = S * (embed ? 0.1 : 0.075);
+    const u = S * (embed ? 0.12 : 0.075);
     let x = W * 0.03;
     while (x < W * 0.84) {
       const kind = r(), hgt = u * (0.7 + r() * 0.9), wid = hgt * (0.5 + r() * 0.25), lean = (r() - 0.5) * 0.25;
@@ -253,32 +277,28 @@ export function mount(canvas, opts = {}) {
       g.restore();
       x += u * (1.3 + r() * 2.4);
     }
-    const tx = W * (H > W ? 0.86 : 0.9);
+    const tx = W * (H > W || embed ? 0.86 : 0.9), big = embed ? 1.3 : 1, twig = embed ? 1.6 : cw * 0.5; // the README is seen small: a larger tree, with finer twigs
     const branch = (x0, y0, ang, len, wdt, depth) => {
       const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
-      g.lineWidth = Math.max(wdt, embed ? cw * 0.9 : 0);
-      g.beginPath(); g.moveTo(x0, y0);
-      g.quadraticCurveTo((x0 + x1) / 2 + (r() - 0.5) * len * 0.3, (y0 + y1) / 2, x1, y1); g.stroke();
-      if (depth <= 0 || wdt < cw * 0.5) return;
+      limb(g, x0, y0, (x0 + x1) / 2 + (r() - 0.5) * len * 0.3, (y0 + y1) / 2, x1, y1, wdt, wdt * 0.62);
+      if (depth <= 0 || wdt < twig) return;
       const n2 = 2 + (r() < 0.35 ? 1 : 0);
       for (let i = 0; i < n2; i++) branch(x1, y1, ang + (r() - 0.5) * 1.3 - 0.08, len * (0.62 + r() * 0.15), wdt * 0.62, depth - 1);
     };
-    branch(tx, hill(tx) + 4, -Math.PI / 2 - 0.12, S * 0.22, S * 0.035, 5);
-    if (!embed) {
-      const t2 = W * 0.06; // a smaller, bent tree on the other side
-      if (opts.leftTree !== false) branch(t2, hill(t2) + 4, -Math.PI / 2 + 0.3, S * 0.13, S * 0.022, 4);
-      // a broken iron fence along part of the crest: leaning pickets and a sagging rail
-      const f0 = W * 0.34, f1 = W * 0.62, step = S * 0.022;
-      g.lineWidth = Math.max(1.5, cw * 0.35);
-      for (let x = f0, n = 0; x < f1; x += step, n++) {
-        if (r() < 0.14) continue; // missing pickets
-        const hy = hill(x), lean = (r() - 0.5) * 0.35, hgt = S * (0.05 + r() * 0.014);
-        g.beginPath(); g.moveTo(x, hy + 3); g.lineTo(x + Math.sin(lean) * hgt, hy - Math.cos(lean) * hgt); g.stroke();
-      }
-      g.beginPath();
-      for (let x = f0; x <= f1; x += step) { const y = hill(x) - S * 0.034 + Math.sin(x / W * 40) * S * 0.004; x === f0 ? g.moveTo(x, y) : g.lineTo(x, y); }
-      g.stroke();
+    branch(tx, hill(tx) + 4, -Math.PI / 2 - 0.12, S * 0.22 * big, S * 0.035 * big, 5);
+    const t2 = W * 0.06; // a smaller, bent tree on the other side
+    if (opts.leftTree !== false) branch(t2, hill(t2) + 4, -Math.PI / 2 + 0.3, S * 0.13 * big, S * 0.022 * big, 4);
+    // a broken iron fence along part of the crest: leaning pickets and a sagging rail
+    const f0 = W * 0.34, f1 = W * 0.62, step = S * 0.022;
+    g.lineWidth = Math.max(1.5, cw * 0.35);
+    for (let x = f0, n = 0; x < f1; x += step, n++) {
+      if (r() < 0.14) continue; // missing pickets
+      const hy = hill(x), lean = (r() - 0.5) * 0.35, hgt = S * (0.05 + r() * 0.014);
+      g.beginPath(); g.moveTo(x, hy + 3); g.lineTo(x + Math.sin(lean) * hgt, hy - Math.cos(lean) * hgt); g.stroke();
     }
+    g.beginPath();
+    for (let x = f0; x <= f1; x += step) { const y = hill(x) - S * 0.034 + Math.sin(x / W * 40) * S * 0.004; x === f0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.stroke();
   }
 
   /** The vignette: 0 in the middle, 1 in the far corners. */
@@ -364,6 +384,7 @@ export function mount(canvas, opts = {}) {
     if (caches[key]) return caches[key];
     const mk = () => { const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height; const x = c.getContext("2d"); x.scale(dpr, dpr); return [c, x]; };
     const [bg, b] = mk();
+    if (!outline) { const [c, x] = mk(); paintGround(x); outline = c; }
     b.fillStyle = rgba(pal.page); b.fillRect(0, 0, W, H);
     if (pal.skyTop) { // light: a cooler sky overhead, warming toward the horizon
       const up = b.createLinearGradient(0, 0, 0, horizon);
@@ -374,30 +395,17 @@ export function mount(canvas, opts = {}) {
     sky.addColorStop(0, rgba(pal.sky, 0)); sky.addColorStop(1, rgba(pal.sky, 1));
     b.fillStyle = sky; b.fillRect(0, horizon - S * 0.55, W, S * 0.6);
     b.font = font(); b.textAlign = "center"; b.textBaseline = "middle";
-    if (pal.smoothGround) { // the same silhouette at full resolution
-      const [tc, t] = mk();
-      paintGround(t);
-      t.setTransform(1, 0, 0, 1, 0, 0);
-      t.globalCompositeOperation = "source-in"; t.fillStyle = rgba(pal.ground); t.fillRect(0, 0, tc.width, tc.height);
-      b.save(); b.setTransform(1, 0, 0, 1, 0, 0); b.drawImage(tc, 0, 0); b.restore();
-      tc.width = tc.height = 0;
-    }
+    const [tc, t] = mk(); // the graves and the trees, in the theme's colour
+    t.setTransform(1, 0, 0, 1, 0, 0);
+    t.drawImage(outline, 0, 0);
+    t.globalCompositeOperation = "source-in"; t.fillStyle = rgba(pal.ground); t.fillRect(0, 0, tc.width, tc.height);
+    b.save(); b.setTransform(1, 0, 0, 1, 0, 0); b.drawImage(tc, 0, 0); b.restore();
+    tc.width = tc.height = 0;
     for (let k = 0; k < ground.length; k++) {
       const gd = ground[k];
       if (gd < 0.15) continue;
       const i = k % cols, j = (k / cols) | 0;
-      if (pal.glyphGround) {
-        const fade = 1 - smoothstep(0, 5, j - hillRow[i]);
-        if (fade < 0.03) continue;
-        const edge = gd < 0.75, h = hash3(i, j, 4);
-        b.fillStyle = rgba(edge ? pal.groundEdge : pal.ground, (edge ? 0.85 : 0.95) * fade);
-        b.fillText(edge ? (gd < 0.45 ? ":" : "%") : h < 0.7 ? "#" : "@", (i + 0.5) * cw, (j + 0.5) * ch); // solid, so the graves read
-        continue;
-      }
-      if (!pal.smoothGround) {
-        b.fillStyle = rgba(pal.ground, Math.min(1, gd * 1.3));
-        b.fillRect(i * cw - 0.3, j * ch - 0.3, cw + 0.6, ch + 0.6);
-      } else if (gd > 0.6 && j < hillRow[i]) { // the stones and the tree keep a faint grain of glyphs, cut into them
+      if (gd > 0.6 && j < hillRow[i]) { // the stones and the tree keep a faint grain of glyphs, cut into them
         const h = hash3(i, j, 33);
         if (h < 0.55) { b.fillStyle = rgba(pal.groundEdge, 0.22 + 0.12 * h); b.fillText(h < 0.2 ? "%" : h < 0.4 ? "#" : "=", (i + 0.5) * cw, (j + 0.5) * ch); }
       }
@@ -410,17 +418,18 @@ export function mount(canvas, opts = {}) {
       }
     }
     const [vg, v] = mk();
-    const grad = embed ? v.createRadialGradient(W / 2, H * 0.48, S * 0.35, W / 2, H * 0.48, W * 0.5)
-      : v.createRadialGradient(W / 2, H * 0.45, S * 0.3, W / 2, H * 0.45, Math.hypot(W, H) * 0.62);
-    grad.addColorStop(0, rgba(pal.edge, 0)); grad.addColorStop(1, rgba(pal.edge, pal.edge[3]));
-    v.fillStyle = grad; v.fillRect(0, 0, W, H);
-    if (embed) { // melt into the README: the bottom (ground) and top edges fade out completely
-      const bot = v.createLinearGradient(0, H * 0.84, 0, H * 0.995);
-      bot.addColorStop(0, rgba(pal.edge, 0)); bot.addColorStop(1, rgba(pal.edge, 1));
-      v.fillStyle = bot; v.fillRect(0, H * 0.84, W, H * 0.16);
-      const top = v.createLinearGradient(0, H * 0.02, 0, H * 0.2);
-      top.addColorStop(0, rgba(pal.edge, 1)); top.addColorStop(1, rgba(pal.edge, 0));
-      v.fillStyle = top; v.fillRect(0, 0, W, H * 0.2);
+    if (embed) { // melt into the README: every edge fades out completely, the middle stays as bright as it is
+      const melt = (x0, y0, x1, y1) => {
+        const f = v.createLinearGradient(x0, y0, x1, y1);
+        for (let i = 0; i <= 8; i++) f.addColorStop(i / 8, rgba(pal.edge, 1 - smoothstep(0, 1, i / 8)));
+        v.fillStyle = f; v.fillRect(0, 0, W, H);
+      };
+      melt(W * 0.005, 0, W * 0.22, 0); melt(W * 0.995, 0, W * 0.78, 0);
+      melt(0, H * 0.02, 0, H * 0.2); melt(0, H * 0.99, 0, H * 0.86);
+    } else {
+      const grad = v.createRadialGradient(W / 2, H * 0.45, S * 0.3, W / 2, H * 0.45, Math.hypot(W, H) * 0.62);
+      grad.addColorStop(0, rgba(pal.edge, 0)); grad.addColorStop(1, rgba(pal.edge, pal.edge[3]));
+      v.fillStyle = grad; v.fillRect(0, 0, W, H);
     }
     if (!embed) { dither(bg); dither(vg); } // grain on the README would show GitHub's flat colour as a frame
     if (rec) return (caches[key] = { bg, vg });
@@ -461,7 +470,7 @@ export function mount(canvas, opts = {}) {
     };
   }
 
-  const radius = (g) => clamp(S * (0.055 + 0.03 * g.z), 22, 72) * g.K.size * (embed ? 1.45 : rec ? 1.15 : 1);
+  const radius = (g) => clamp(S * (0.055 + 0.03 * g.z), 22, 72) * g.K.size * (embed ? (g.kind === "wisp" ? 1.85 : 1.5) : rec ? 1.15 : 1);
 
   // --------------------------------------------------------------- motion
 
@@ -483,15 +492,15 @@ export function mount(canvas, opts = {}) {
       x = -W * 0.45 + f * span; y = H * 0.4 + H * 0.05 * Math.sin(TAU * f * 2 + g.ph);
       vx = span / loopT; vy = H * 0.05 * TAU * 2 / loopT * Math.cos(TAU * f * 2 + g.ph);
     } else if (g.kind === "wisp") { // a slow loop left of centre: never fast enough to stream flat
-      x = W * 0.38 + W * 0.09 * Math.sin(w * t + g.ph);
+      x = W * (embed ? 0.39 : 0.38) + W * (embed ? 0.075 : 0.09) * Math.sin(w * t + g.ph);
       y = H * 0.3 + H * 0.07 * Math.sin(2 * w * t + g.ph2);
       vx = W * 0.09 * w * Math.cos(w * t + g.ph); vy = H * 0.07 * 2 * w * Math.cos(2 * w * t + g.ph2);
     } else if (g.kind === "wraith") { // a wide, slow figure eight right of centre, clear of the others
-      x = W * 0.68 + W * 0.13 * Math.sin(w * t + g.ph);
+      x = W * (embed ? 0.65 : 0.68) + W * (embed ? 0.095 : 0.13) * Math.sin(w * t + g.ph); // in the README it passes behind the tree
       y = H * 0.3 + H * 0.08 * Math.sin(2 * w * t + g.ph2);
       vx = W * 0.2 * w * Math.cos(w * t + g.ph); vy = H * 0.08 * 2 * w * Math.cos(2 * w * t + g.ph2);
     } else { // far back on the left, barely moving
-      x = W * 0.2 + W * 0.05 * Math.sin(w * t + g.ph);
+      x = W * (embed ? 0.19 : 0.2) + W * (embed ? 0.035 : 0.05) * Math.sin(w * t + g.ph);
       y = H * 0.26 + H * 0.04 * Math.sin(w * t + g.ph2);
       vx = W * 0.05 * w * Math.cos(w * t + g.ph); vy = H * 0.04 * w * Math.cos(w * t + g.ph2);
     }
@@ -499,11 +508,11 @@ export function mount(canvas, opts = {}) {
     g.lean = clamp(vx / 40, -1, 1) * 0.3;
     g.wave = TAU * 4 * t / loopT + g.ph;
     const sp = Math.hypot(vx, vy) || 1;
-    g.lookX = (vx / sp) * 0.7; g.lookY = 0.2;
+    g.lookX = (vx / sp) * (embed ? 0.4 : 0.7); g.lookY = 0.2; // seen small, a face turned away is no face
     g.reach = 0; // no arms in the recording: they only reach for a cursor
     g.gape = 0;
     const v = ((u + g.ph3) % 1 + 1) % 1;
-    g.blink = v > 0.5 && v < 0.52 ? 1 : 0;
+    g.blink = v > 0.5 && v < 0.54 ? Math.sin(((v - 0.5) / 0.04) * Math.PI) : 0; // shut and open again in 0.4 s
     g.glitch = 0;
     g.vis = 1;
   }
@@ -932,6 +941,17 @@ export function mount(canvas, opts = {}) {
     const form = g.mood === "materialize" ? clamp(g.moodT / 2.0, 0, 1) : 0;
     const reach1 = r * slim * 1.35, reach2 = reach1 ** 2;
     const headR = form > 0.01 ? Infinity : pose.radius; // swirling, the head may be anywhere
+    g.eyes = null;
+    // Under some three characters from eye to eye, cutting them from the characters takes the bridge of
+    // the nose too: such a face keeps its characters and has its hollows only drawn over them.
+    const small = pose.eyes ? smoothstep(3.2, 2.4, ((pose.eyes[1].cx - pose.eyes[0].cx) * r) / cw) : 0;
+    const whole = 1 - Math.min(1, 4 * Math.max(form, g.glitch)); // swirling or slipping, the face is not in its place
+    if (pose.eyes && whole > 0) {
+      const put = (x, y, a, w, h) => hollows.push({ x: hx + (x * ct - y * st) * r, y: hy + (x * st + y * ct) * r, a: a + tilt, w: w * r, h: h * r, o: whole, small });
+      for (const e of pose.eyes) put(e.cx, e.cy, Math.atan2(e.sa, e.ca), e.w * 1.15, e.h * 1.15);
+      g.eyes = hollows.slice(-2).map((e) => [e.x, e.y]);
+      put(g.lookX * 0.06, pose.my + g.lookY * 0.04, 0, pose.mw * 1.15, pose.mh * 1.15);
+    }
     for (let j = j0; j <= j1; j++) {
       const cy = (j + 0.5) * ch;
       const sink = 1 - (0.85 - 0.72 * emerging) * lowRow[j];
@@ -962,13 +982,13 @@ export function mount(canvas, opts = {}) {
           sx = x * ca - y * sa + Math.sin(y * 3 + t * 4) * swirl * 0.35;
           sy = x * sa + y * ca + Math.cos(x * 3 - t * 3.5) * swirl * 0.35;
         }
-        let d = 0, keep = 1;
+        let d = 0, keep = 1, hv = 0;
         if (dx * dx + dy * dy < headR * headR) { // head, face and arms
-          d = wraithAt(pose, sx, sy);
-          keep = wraithAt.keep;
+          d = lerp(wraithAt(pose, sx, sy), wraithAt.full, small);
+          keep = lerp(wraithAt.keep, 1, small);
           if (wraithAt.hole > 0.05) {
-            const hk = j * cols + i, hv = Math.min(1, wraithAt.hole * 1.5) * depth * depth * sink;
-            if (hv > hole[hk]) hole[hk] = hv;
+            const hk = j * cols + i; hv = Math.min(1, wraithAt.hole * 1.5) * depth * depth * sink;
+            if (hv > face[hk]) { face[hk] = hv; hole[hk] = hv * (1 - small); }
           }
         }
         // the shroud: distance to the spine, with a width that tapers from the shoulders
@@ -1000,6 +1020,7 @@ export function mount(canvas, opts = {}) {
         const k = j * cols + i;
         const vv = clamp(d, 0, 1) * depth * sink;
         if (vv > dens[k]) dens[k] = vv;
+        if (hv === 0 && face[k] > 0) { const c = 1 - Math.min(1, vv * 1.5); face[k] *= c; hole[k] *= c; } // a face further back is behind this one's body
       }
     }
     // specks of the shroud lifting off and fading, from along its length
@@ -1053,9 +1074,11 @@ export function mount(canvas, opts = {}) {
     }
   }
 
+  const hollows = []; // this frame's eyes and mouths: { x, y, a (turned), w, h (half its size), o (how clear), small }
+
   /** Stamp this frame's wraiths, then let last frame's fade behind them as an afterimage. */
   function updateGhosts(t, dt) {
-    dens.fill(0); hole.fill(0);
+    dens.fill(0); hole.fill(0); face.fill(0); hollows.length = 0;
     for (const g of ghosts) { updateSpine(g, dt); stampGhost(g, t); }
     const keep = Math.exp(-dt * 7);
     tiles.fill(0);
@@ -1189,6 +1212,43 @@ export function mount(canvas, opts = {}) {
     x.setTransform(1, 0, 0, 1, 0, -y);
     x.drawImage(cache(pal).bg, 0, y, canvas.width, h, 0, y, canvas.width, h);
     drawMist(x, mist);
+    if (fronts[pal.key]?.[b]) fronts[pal.key][b].old = true;
+  }
+  /** Lay the outline over the ghosts again: in each band, from the first to the last ghost that is
+   *  behind some of it. During a switch, with as much of the other theme's backdrop in it as the
+   *  scene has: `k` of `to`. Two outlines one over the other would leave the old one's rim. */
+  function drawFront(targetCtx, pal, to, k) {
+    const kept = fronts[pal.key] ||= [], tw = TILE_X * cw * dpr, th = TILE_Y * ch * dpr;
+    bands.forEach(({ y, h }, b) => {
+      if (h < 1) return;
+      let i0 = tileCols, i1 = -1;
+      for (let j = Math.floor(y / th), j1 = Math.min(tileRows, Math.ceil((y + h) / th)); j < j1; j++) for (let i = 0; i < tileCols; i++) {
+        if (tiles[j * tileCols + i] && groundTile[j * tileCols + i]) { if (i < i0) i0 = i; if (i > i1) i1 = i; }
+      }
+      if (i1 < 0) return;
+      const f = kept[b] ||= newFront(h);
+      if (f.old || i0 < f.i0 || i1 > f.i1) { // cut afresh, as wide as is wanted now and a tile more
+        f.old = false; f.i0 = i0 - 1; f.i1 = i1 + 1;
+        const x = Math.max(0, Math.round(f.i0 * tw)), w = Math.min(canvas.width, Math.round((f.i1 + 1) * tw)) - x;
+        f.x.clearRect(x, 0, w, h);
+        f.x.globalCompositeOperation = "source-over"; f.x.drawImage(outline, x, y, w, h, x, 0, w, h);
+        f.x.globalCompositeOperation = "source-atop"; f.x.drawImage(backs[pal.key][b].canvas, x, 0, w, h, x, 0, w, h);
+      }
+      const x = Math.round(i0 * tw), w = Math.min(canvas.width, Math.round((i1 + 1) * tw)) - x;
+      let from = f.x;
+      if (to) {
+        from = ((fronts.mix ||= [])[b] ||= newFront(h)).x;
+        from.globalAlpha = 1; from.globalCompositeOperation = "source-over";
+        from.clearRect(x, 0, w, h); from.drawImage(f.x.canvas, x, 0, w, h, x, 0, w, h);
+        from.globalAlpha = k; from.globalCompositeOperation = "source-atop";
+        from.drawImage(backs[to.key][b].canvas, x, 0, w, h, x, 0, w, h);
+      }
+      targetCtx.drawImage(from.canvas, x, 0, w, h, x, y, w, h);
+    });
+  }
+  function newFront(h) {
+    const c = document.createElement("canvas"); c.width = canvas.width; c.height = h;
+    return { x: c.getContext("2d"), old: true };
   }
   /** Lay a theme's kept backdrop down, painting it first if there is none. */
   function drawBack(targetCtx, pal) {
@@ -1206,11 +1266,37 @@ export function mount(canvas, opts = {}) {
   }
   function dropBacks(but) {
     for (const key in backs) if (key !== but) { for (const x of backs[key]) if (x) x.canvas.width = x.canvas.height = 0; delete backs[key]; }
+    if (cut && (!but || !(flash > 0))) { cut.canvas.width = cut.canvas.height = 0; cut = null; }
+    for (const key in fronts) if (key !== but) { fronts[key].forEach(({ x }) => { x.canvas.width = x.canvas.height = 0; }); delete fronts[key]; }
   }
   function drawMist(x, mist) {
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "low";
     x.drawImage(mist, -cw * dpr, -ch * dpr, gcols * 2 * cw * dpr, grows * 2 * ch * dpr);
   }
+
+  /** The eyes and mouths once more, as soft hollows of their own shape. Cut from the characters alone
+   *  they are only as sharp as a cell is wide, and a small ghost's run into one another. */
+  function drawHollows(targetCtx, pal) {
+    if (!hollows.length) return;
+    const kept = pal === mixPal ? [] : softs[pal.key] ||= [];
+    for (const f of hollows) {
+      const i = Math.floor(f.x / cw), j = Math.floor(f.y / ch);
+      if (i < 0 || j < 0 || i >= cols || j >= rows) continue;
+      const k = j * cols + i, a = Math.min(1, face[k] * 1.6) * (1 - 0.8 * avoid[k]) * lerp(pal.hollow, 0.95, f.small) * f.o;
+      if (a < 0.03) continue;
+      const s = shade[k] >> 3; // the vignette in 32 steps
+      if (!kept[s]) {
+        const c = tint(pal.socket, pal, s / 31), soft = kept[s] = targetCtx.createRadialGradient(0, 0, 0.35, 0, 0, 1);
+        soft.addColorStop(0, rgba(c)); soft.addColorStop(0.6, rgba(c, 0.8)); soft.addColorStop(1, rgba(c, 0));
+      }
+      const ca = Math.cos(f.a) * dpr, sa = Math.sin(f.a) * dpr;
+      targetCtx.setTransform(ca * f.w, sa * f.w, -sa * f.h, ca * f.h, f.x * dpr, f.y * dpr);
+      targetCtx.globalAlpha = a; targetCtx.fillStyle = kept[s];
+      targetCtx.fillRect(-1, -1, 2, 2);
+    }
+    targetCtx.globalAlpha = 1;
+  }
+  const softs = {}; // the hollow's gradient per theme and step of the vignette, one unit in radius
 
   /** One frame. Layers go down in device pixels; from the characters on, in CSS pixels. */
   function paintTheme(targetCtx, pal, t) {
@@ -1222,6 +1308,11 @@ export function mount(canvas, opts = {}) {
     if (rec || lightning) {
       targetCtx.drawImage(cache(pal).bg, 0, 0);
       drawMist(targetCtx, paintMist(pal, 0, grows, lightning ? flashLight() : 0)); // fog banks rolling low over the graves
+      cut ||= newFront(canvas.height).x;
+      if (lightning) { cut.globalCompositeOperation = "source-over"; drawBack(cut, pal); } // as it is unlit: the light comes from behind
+      else { cut.globalCompositeOperation = "copy"; cut.drawImage(targetCtx.canvas, 0, 0); }
+      cut.globalCompositeOperation = "destination-in"; cut.drawImage(outline, 0, 0);
+      if (lightning) targetCtx.drawImage(cut.canvas, 0, 0);
     } else if (mixing) { // one theme's backdrop fading in over the other's
       drawBack(targetCtx, pal.from);
       targetCtx.globalAlpha = k; drawBack(targetCtx, pal.to); targetCtx.globalAlpha = 1;
@@ -1247,6 +1338,13 @@ export function mount(canvas, opts = {}) {
     targetCtx.textAlign = "center";
     targetCtx.textBaseline = "middle";
     if (!drawn) drawText(targetCtx, pal, count);
+    targetCtx.save();
+    drawHollows(targetCtx, pal);
+    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+    if (rec || lightning) targetCtx.drawImage(cut.canvas, 0, 0);
+    else if (mixing) drawFront(targetCtx, pal.from, pal.to, k);
+    else drawFront(targetCtx, pal);
+    targetCtx.restore();
 
     if (whisper) {
       const age = t - whisper.t0;
@@ -1395,17 +1493,16 @@ export function mount(canvas, opts = {}) {
   if (rec) {
     canvas.style.width = rec.width + "px";
     canvas.style.height = rec.height + "px";
-    layout(rec.width, rec.height, 1);
+    layout(rec.width, rec.height, rec.scale || 1);
     const dt = 1 / rec.fps;
     const advance = (i) => {
       const t = (((i % rec.frames) + rec.frames) % rec.frames) / rec.fps;
       ghosts.forEach((g, n) => poseLoop(g, n, t));
-      const u = t / loopT;
       computeFog(t);
       updateGhosts(t, dt);
       return t;
     };
-    for (let i = -30; i < 0; i++) advance(i); // fill the afterimages so frame 0 follows the last frame
+    for (let i = -Math.max(rec.frames, 30); i < 0; i++) advance(i); // once round first: the bodies and afterimages of frame 0 follow from the last frame's
     return {
       frame(i) { const t = advance(i); drawScene(t); return canvas.toDataURL("image/png"); },
       setTheme(light) { P = THEMES[light ? "light" : "dark"]; },
@@ -1447,7 +1544,7 @@ export function mount(canvas, opts = {}) {
     faces = document.fonts.size;
     if ([...document.fonts].some((f) => f.status === "loaded" && /Geist Mono/.test(f.family))) newFont();
   }
-  const onRestored = () => { noiseTile = null; refresh(); }; // the GPU lost what it held, the kept layers with it
+  const onRestored = () => { noiseTile = outline = null; refresh(); }; // the GPU lost what it held, the kept layers with it
   canvas.addEventListener("contextrestored", onRestored);
 
   // Out of sight -- scrolled away, or display:none -- it neither steps nor draws.
@@ -1533,6 +1630,7 @@ export function mount(canvas, opts = {}) {
     /** Testing: run the live simulation for `sec` seconds at once (also when the tab is hidden). */
     simulate(sec, dt = 1 / 60) { for (let t = 0; t < sec; t += dt) advance(dt, false); drawScene(time); },
     debug() { return ghosts.map((g) => ({ k: g.kind, x: g.x | 0, y: g.y | 0, mood: g.mood || "wander", vis: +g.vis.toFixed(2), scared: g.startle > 0.3,
+      eyes: g.eyes || null, // where the two are, in canvas pixels
       bend: g.spine ? Math.atan2(g.spine[0][0] - g.spine[3][0], g.spine[3][1] - g.spine[0][1]) - g.tilt : undefined })); }, // how far the shoulders swing from the head's axis
     measure,
     /** Draw right now, so a view transition captures the new theme. */
@@ -1549,6 +1647,7 @@ export function mount(canvas, opts = {}) {
       dead = true;
       if (fade) { const f = fade; fade = null; f.done(); }
       for (const c of Object.values(caches)) c.bg.width = c.bg.height = 0;
+      if (outline) outline.width = outline.height = 0;
       caches = {}; dropBacks();
       if (layer) layer.free();
       layer = false;
