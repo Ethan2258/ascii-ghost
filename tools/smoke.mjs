@@ -5,8 +5,8 @@
 // Checks the live page (draws from its worker, no console errors, theme switch, the ground below, the
 // lines that tell what the ghosts are doing; and on the page's own thread when the worker cannot
 // start), the embedding API that other pages vendor (mount with fps / maxDpr / leftTree, destroy), that
-// the graves stand in front of the ghosts and small faces stay readable, and that the record mode
-// stays a deterministic loop.
+// the graves stand in front of the ghosts, faces sit in their heads and stay readable, every line of
+// text can be read against the scene, and that the record mode stays a deterministic loop.
 import { chromium } from "playwright-core";
 
 const url = process.argv[2] || "http://127.0.0.1:8899/";
@@ -569,6 +569,214 @@ try {
     }, theme);
     check(clear.faces > 40 && clear.share > 0.9, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.share * 100)}% of ${clear.faces} faces)`);
     check(errors.length === 0, `phone, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+  }
+
+  // The face sits in the head: whichever way it looks, however wide the head or the mouth, there are two
+  // eyes and a mouth, apart from one another, and no eye reaches past the head's own outline.
+  {
+    const { page } = await open("./?record=1,1,1,1", { width: 400, height: 300 });
+    const face = await page.evaluate(async () => {
+      const { poseWraith, wraithAt } = await import("./src/wraith.js" + window.version);
+      const N = 56, x = (i) => (i - N / 2) * 0.04, y = (j) => (j - 23) * 0.04;
+      let poses = 0, merged = 0, thin = 1;
+      for (const face of [0, 1, 2]) for (const slim of [0.75, 0.88, 1, 1.25]) for (const lookX of [-0.9, 0, 0.9]) for (const lookY of [-0.6, 0.6]) for (const gape of [0, 0.4, 1.3]) for (const asym of [-0.8, 0.8]) for (const stretch of [-0.35, 0, 0.45]) {
+        const pose = poseWraith({ wave: 1, gape, eye: 1, lookX, lookY, reach: 0, face, slim, asym, stretch });
+        const cut = new Uint8Array(N * N);
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+          wraithAt(pose, x(i), y(j));
+          if (wraithAt.full < 0.02 || wraithAt.keep >= 0.5) continue;
+          cut[j * N + i] = 1;
+          if (y(j) < 0.12) thin = Math.min(thin, wraithAt.full);
+        }
+        let parts = 0;
+        for (let k = 0; k < cut.length; k++) {
+          if (cut[k] !== 1) continue;
+          parts++;
+          for (const todo = [k]; todo.length;) { const q = todo.pop(); if (cut[q] === 1) { cut[q] = 2; todo.push(q - 1, q + 1, q - N, q + N); } }
+        }
+        poses++;
+        if (parts !== 3) merged++;
+      }
+      return { poses, merged, thin };
+    });
+    check(face.merged === 0, `the face: two eyes and a mouth, never run together (${face.merged} of ${face.poses} poses)`);
+    check(face.thin >= 0.5, `the face: the eyes stay inside the head (it is ${Math.round(face.thin * 100)}% solid at their outermost)`);
+    await page.close();
+  }
+
+  // What only a run of the scene shows, stepped by hand with the same random numbers every time.
+  const play = async (viewport, theme, runs, body) => {
+    const { page, errors } = await open("./?record=1,1,1,1", viewport);
+    await page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
+    const result = await page.evaluate(async ({ w, h, theme, runs, body }) => {
+      window.requestAnimationFrame = () => 0;
+      const { mount } = await import("./src/scene.js" + window.version);
+      const look = (0, eval)(`(${body})`), seen = [];
+      for (let run = 1; run <= runs; run++) {
+        let s = run * 131;
+        Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        const canvas = document.createElement("canvas");
+        canvas.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px`;
+        document.body.append(canvas);
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const sky = mount(canvas, { theme, gpu: false });
+        await new Promise((r) => setTimeout(r, 100));
+        const light = (x, y, w, h) => { const d = ctx.getImageData(x, y, w, h).data; return Array.from({ length: d.length / 4 }, (_, k) => 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]); };
+        look({ sky, light, w, h, seen });
+        sky.destroy(); canvas.remove();
+      }
+      return seen;
+    }, { w: viewport.width, h: viewport.height, theme, runs, body: String(body) });
+    check(errors.length === 0, `${viewport.width}px, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await page.close();
+    return result;
+  };
+  const middle = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+
+  // The dark graveyard: the stones stand out against the sky on a phone as on a desktop, and the mist
+  // lies behind the crest, not as a grey slab over the earth.
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    const seen = await play(viewport, "dark", 4, ({ sky, light, w, h, seen }) => {
+      const S = Math.min(w, h), crest = h * (h > w ? 0.92 : 0.9), row = (y0, y1) => light(0, Math.round(y0), w, Math.round(y1 - y0)).sort((a, b) => a - b);
+      for (let i = 0; i < 6; i++) {
+        sky.simulate(3, 1 / 30);
+        const air = row(crest - S * 0.1, crest - S * 0.05), earth = row(crest + S * 0.035, crest + S * 0.06), half = (a) => a[a.length >> 1];
+        seen.push({ step: half(air) - air[Math.floor(air.length * 0.02)], slab: half(earth) / half(air) });
+      }
+    });
+    const step = middle(seen.map((o) => o.step)), slab = Math.max(...seen.map((o) => o.slab));
+    check(step >= 22, `${viewport.width}px, dark: the graves stand out against the sky (by ${step.toFixed(1)}/255)`);
+    check(slab <= 0.45, `${viewport.width}px, dark: the earth stays darker than the sky (at most ${Math.round(slab * 100)}% of it)`);
+  }
+
+  // A ghost that is all but gone leaves no smudge where its eyes were, and none is ever so crooked
+  // that its face looks wrenched round on the body.
+  for (const theme of ["dark", "light"]) {
+    const seen = await play({ width: 1280, height: 800 }, theme, 5, ({ sky, light, w, h, seen }) => {
+      const mean = (x, y, r) => { const v = light(Math.round(x - r), Math.round(y - r), 2 * r, 2 * r); return v.reduce((a, b) => a + b, 0) / v.length; };
+      const day = mean(w / 2, 20, 4) > 90;
+      for (let i = 0; i < 260; i++) {
+        sky.simulate(0.4, 1 / 30);
+        const ghosts = sky.debug();
+        for (const g of ghosts) {
+          if (!g.eyes) continue;
+          const [[ax, ay], [bx, by]] = g.eyes, apart = Math.hypot(ax - bx, ay - by), x = (ax + bx) / 2, y = (ay + by) / 2;
+          const tilt = Math.abs(Math.atan2(by - ay, bx - ax));
+          let mark = null;
+          if (g.vis > 0.08 && g.vis < 0.45 && ax > 150 && bx < w - 150 && ay > 60 && ay < h - 180 && !ghosts.some((o) => o !== g && Math.hypot(o.x - g.x, o.y - g.y) < 200)) {
+            const beside = [-120, -95, 95, 120].map((d) => mean(x + d, y, 4)).sort((a, b) => a - b), air = (beside[1] + beside[2]) / 2, eyes = [mean(ax, ay, 3), mean(bx, by, 3)];
+            mark = day ? Math.max(...eyes) - air : air - Math.min(...eyes);
+          }
+          seen.push({ tilt, mark });
+        }
+      }
+    });
+    const marks = seen.map((o) => o.mark).filter((v) => v !== null), tilt = Math.max(...seen.map((o) => o.tilt));
+    check(marks.length > 10 && Math.max(...marks) < 5, `${theme}: a fading ghost leaves no smudge for eyes (at most ${Math.max(...marks).toFixed(1)}/255, ${marks.length} looked at)`);
+    check(tilt < 0.36, `${theme}: no head is tilted past what the body follows (at most ${tilt.toFixed(2)} rad)`);
+  }
+
+  // They come up out of the ground and out of the air each in a place of its own, not behind another.
+  {
+    const seen = await play({ width: 1280, height: 800 }, "dark", 6, ({ sky, seen }) => {
+      const coming = new Set();
+      for (let i = 0; i < 700; i++) {
+        sky.simulate(0.2, 1 / 20);
+        const ghosts = sky.debug(), name = (g) => g.k + g.mood;
+        for (const g of ghosts) {
+          if (!/emerge|materialize/.test(g.mood) || g.vis > 0.3 || coming.has(name(g))) continue;
+          coming.add(name(g));
+          seen.push(Math.min(2000, ...ghosts.filter((o) => o !== g && o.vis > 0.3).map((o) => Math.hypot(o.x - g.x, o.y - g.y))));
+        }
+        for (const n of coming) if (!ghosts.some((g) => name(g) === n)) coming.delete(n);
+      }
+    });
+    check(seen.length > 40 && Math.min(...seen) > 125, `each arrives in a place of its own (${seen.length} came, the nearest ${Math.round(Math.min(...seen))} px from another)`);
+  }
+
+  // Nothing hangs in the air round the branches: the kept picture has no dots and colons above ground.
+  {
+    const { page } = await open("./?record=1,1,1,1", { width: 1280, height: 800 });
+    const specks = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas"), P = CanvasRenderingContext2D.prototype, { fillText } = P;
+      canvas.style.cssText = "position:fixed;left:0;top:0;width:1280px;height:800px";
+      document.body.append(canvas);
+      let n = 0;
+      P.fillText = function (s, x, y) { if (this.canvas !== canvas && /[.:]/.test(s) && y < 690) n++; return fillText.call(this, s, x, y); };
+      const { mount } = await import("./src/scene.js" + window.version), sky = mount(canvas, { gpu: false });
+      await new Promise((r) => setTimeout(r, 600));
+      sky.destroy(); P.fillText = fillText;
+      return n;
+    });
+    check(specks === 0, `no specks in the air round the branches (${specks})`);
+    await page.close();
+  }
+
+  // Every line above ground can be read by day and by night, whatever drifts behind it: at least 4.5 : 1
+  // against each spot of the scene it stands on. And the roots keep below ground.
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 2560, height: 1440 }]) for (const theme of ["dark", "light"]) {
+    const page = await browser.newPage({ viewport, colorScheme: theme });
+    await page.goto(url);
+    await page.waitForFunction(() => window.ghostRealm?.thread !== "starting" && document.fonts.status === "loaded" && document.querySelector(".roots").textContent);
+    let worst = [99, ""];
+    for (let shot = 0; shot < 4; shot++) {
+      await page.evaluate(() => window.ghostRealm.simulate(7));
+      await page.waitForTimeout(900);
+      const lines = await page.evaluate(() => ["header h1 a", "header .light", ".many", ".doing", ".how", ".down"].map((name) => {
+        const el = document.querySelector(name), range = document.createRange();
+        range.selectNodeContents(el);
+        let alpha = 1; // of the element itself; words just changing are not looked at
+        for (let e = el; e; e = e.parentElement) alpha *= el.getAnimations().length && e === el ? 1 : +getComputedStyle(e).opacity;
+        return { name, alpha, color: getComputedStyle(el).color, rects: [...range.getClientRects()].filter((r) => r.width > 2).map((r) => [r.left, r.top, r.width, r.height]) };
+      }));
+      await page.evaluate(() => { const s = document.createElement("style"); s.id = "unwritten"; s.textContent = "header *, .now *, .down { color: transparent !important; text-shadow: none !important; }"; document.head.append(s); });
+      await page.waitForTimeout(100);
+      const png = (await page.screenshot()).toString("base64");
+      await page.evaluate(() => document.getElementById("unwritten").remove());
+      const found = await page.evaluate(async ({ png, lines }) => {
+        const image = new Image(); image.src = "data:image/png;base64," + png; await image.decode();
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true }); ctx.drawImage(image, 0, 0);
+        const probe = new OffscreenCanvas(1, 1).getContext("2d");
+        const lum = (c) => { const [r, g, b] = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        let worst = [99, ""];
+        for (const { name, alpha, color, rects } of lines) {
+          probe.fillStyle = color; probe.fillRect(0, 0, 1, 1);
+          const ink = [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3);
+          for (const [x0, y0, w, h] of rects) for (let y = y0; y + 12 <= y0 + h; y += 12) for (let x = x0; x + 12 <= x0 + w; x += 12) {
+            const d = ctx.getImageData(x, y, 12, 12).data, behind = [0, 1, 2].map((n) => { let sum = 0; for (let k = n; k < d.length; k += 4) sum += d[k]; return sum / 144; });
+            const a = lum(ink.map((v, n) => v * alpha + behind[n] * (1 - alpha))), b = lum(behind), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            if (ratio < worst[0]) worst = [ratio, name];
+          }
+        }
+        return worst;
+      }, { png, lines });
+      if (found[0] < worst[0]) worst = found;
+    }
+    check(worst[0] >= 4.5, `${viewport.width}px, ${theme}: every line above ground can be read (at least ${worst[0].toFixed(1)} : 1, ${worst[1]})`);
+    if (theme === "dark") {
+      const above = await page.evaluate(() => document.querySelector(".soil").getBoundingClientRect().top - document.querySelector(".roots").getBoundingClientRect().top);
+      check(above <= 0, `${viewport.width}px: the roots keep below ground (${Math.max(0, Math.round(above))} px of them above)`);
+    }
+    await page.close();
+  }
+
+  // The first line counts the ghosts there are, not those there were: never wrong for more than 2.2 s.
+  {
+    const { page } = await open("./", { width: 1280, height: 800 });
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker");
+    const longest = await page.evaluate(async () => {
+      const { tell } = await import("./src/tell.js" + window.version), t0 = performance.now();
+      let since = 0, longest = 0;
+      while (performance.now() - t0 < 9000) {
+        const { count } = tell(await window.ghostRealm.debug(), innerWidth, innerHeight), now = performance.now();
+        if (count === document.querySelector(".many").textContent) since = 0;
+        else longest = Math.max(longest, now - (since ||= now));
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return longest;
+    });
+    check(longest < 2200, `the first line keeps count (wrong for ${Math.round(longest)} ms at the longest)`);
     await page.close();
   }
 
