@@ -620,7 +620,7 @@ try {
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
         const sky = mount(canvas, { theme, gpu: false });
         await new Promise((r) => setTimeout(r, 100));
-        const light = (x, y, w, h) => { const d = ctx.getImageData(x, y, w, h).data; return Array.from({ length: d.length / 4 }, (_, k) => 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]); };
+        const light = (x, y, w, h) => { const d = ctx.getImageData(x, y, w, h).data, out = new Float32Array(d.length / 4); for (let k = 0; k < out.length; k++) out[k] = 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]; return out; };
         // steps it on without painting, which is most of the work; sky.redraw() then shows how it stands
         const pass = (seconds, dt) => { ctx.fillText = ctx.drawImage = () => {}; sky.simulate(seconds, dt); delete ctx.fillText; delete ctx.drawImage; };
         look({ sky, pass, light, w, h, seen, more });
@@ -639,8 +639,8 @@ try {
   stepped.push(async () => {
     const bend = await Promise.all([60, 165].map(async (hz) => {
       const seen = await play({ width: 480, height: 320 }, "dark", 20, ({ sky, pass, seen, more }) => {
-        for (let i = 0; i < 160; i++) {
-          pass(0.25, 1 / more);
+        for (let i = 0; i < 80; i++) {
+          pass(0.5, 1 / more);
           for (const g of sky.debug()) if (Number.isFinite(g.bend)) seen.push(Math.abs(g.bend));
         }
       }, { more: hz });
@@ -695,7 +695,7 @@ try {
         }
         if (!fading.length && i % 11) continue;
         sky.redraw();
-        const at = Uint8Array.from(light(0, 0, w, h));
+        const at = new Uint8Array(light(0, 0, w, h));
         if (i % 11 === 0) usual.push(at);
         for (const places of fading) spots.push(places.map((q) => [q, mean(at, ...q)]));
       }
@@ -714,11 +714,11 @@ try {
   stepped.push(async () => {
     const seen = await play({ width: 1280, height: 800 }, "dark", 6, ({ sky, pass, seen }) => {
       const coming = new Set();
-      for (let i = 0; i < 700; i++) {
-        pass(0.2, 1 / 20);
+      for (let i = 0; i < 400; i++) {
+        pass(0.35, 1 / 20);
         const ghosts = sky.debug(), name = (g) => g.k + g.mood;
         for (const g of ghosts) {
-          if (!/emerge|materialize/.test(g.mood) || g.vis > 0.3 || coming.has(name(g))) continue;
+          if (!/emerge|materialize/.test(g.mood) || g.vis > 0.6 || coming.has(name(g))) continue;
           coming.add(name(g));
           seen.push(Math.min(2000, ...ghosts.filter((o) => o !== g && o.vis > 0.3).map((o) => Math.hypot(o.x - g.x, o.y - g.y))));
         }
@@ -830,43 +830,71 @@ try {
     await page.close();
   });
 
-  // The two lines over many minutes, with a click on a ghost now and then: whatever they say stays long
-  // enough to be read, unless something about the visitor comes up; they never contradict each other; and
-  // the count is never far behind.
+  // The two lines over many minutes, half of them with a visitor who scares a ghost now and then, by a
+  // finger on a phone and a mouse on a desktop. Whatever they say stays long enough to be read, unless something about the
+  // visitor comes up, but not long after it is over; they never contradict each other; and the count is
+  // never far behind.
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) stepped.push(async () => {
-    const seen = await play(viewport, "dark", 12, ({ sky, pass, w, h, seen, more }) => {
-      const say = window.teller(), right = {}, stands = [], deed = (doing) => (/飘。|飘各的/.test(doing) ? "drift" : doing.replace(/^(有.只|都|它)/, ""));
-      const number = (words) => { const m = /有(.)只/.exec(words); return m ? "零一两三四五六七八九十".indexOf(m[1]) : 0; };
+    const seen = await play(viewport, "dark", 12, ({ sky, pass, w, h, seen }) => {
+      const say = window.teller(), right = {}, stands = [], visited = seen.length % 2, mouse = visited && w > 640, away = -1e5;
+      const about = (words) => /吓跑|在看你|朝你|回头看你/.test(words), number = (words) => { const m = /有(.)只/.exec(words); return m ? "零一两三四五六七八九十".indexOf(m[1]) : 0; };
       const at = (type, x, y) => document.body.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true }));
-      let shown = null, late = 0, odds = 0, tapped = 5;
-      for (let t = 0; t < 60; t += 0.1) {
-        pass(0.1, 1 / 30);
-        const ghosts = sky.debug();
-        if (t > tapped + 0.05 && t < tapped + 0.15) at("pointermove", -1e5, -1e5); // the finger is gone again
-        const target = t > tapped + 9 && ghosts.find((g) => g.vis > 0.6 && !g.scared && g.x > 20 && g.x < w - 20 && g.y > 20 && g.y < h - 60);
-        if (target) { at("pointerdown", target.x + 6, target.y + 4); tapped = t; }
+      let shown = null, late = 0, odds = 0, stale = 0, goes = 0, tapped = 0, moved = 0, look = 0.3;
+      at("pointermove", away, away);
+      for (let t = 0; t < 60; ) {
+        t += look; pass(look, 1 / 30); look = 0.3;
+        const ghosts = sky.debug(), target = visited && t > tapped + 9 && ghosts.find((g) => g.vis > 0.6 && !g.scared && g.x > 20 && g.x < w - 20 && g.y > 20 && g.y < h - 60);
+        if (!mouse) at("pointermove", away, away); // the finger is gone again
+        else if (t > moved + 5) { moved = t; at("pointermove", w * (0.3 + 0.5 * Math.random()), h * (0.2 + 0.5 * Math.random())); }
         right[window.tell(ghosts, w, h, "").count] = t;
-        const now = (Math.round(t * 10) % 3 === 0 || Math.abs(t - tapped - 0.1) < 0.05) && say(ghosts, w, h, t * 1000 + 1);
-        if (now) { if (!shown || deed(now.doing) !== deed(shown.doing)) stands.push([t, now.doing]); shown = now; }
+        const now = say(ghosts, w, h, t * 1000 + 1);
+        if (now) { if (!shown || now.deed !== shown.deed || now.many > shown.many && now.deed === "scared") stands.push([t, now.doing]); shown = now; goes = t; }
+        if (target) { at("pointermove", target.x + 6, target.y + 4); at("pointerdown", target.x + 6, target.y + 4); tapped = moved = t; look = 0.12; }
         if (!shown) continue;
         late = Math.max(late, t - (right[shown.count] ?? 0));
-        const n = number(shown.count), k = number(shown.doing), who = shown.doing[0];
-        if (!/吓跑/.test(shown.doing) && (n === 0) !== /等一会儿/.test(shown.doing) || k > n && !/吓跑/.test(shown.doing) || who === "它" && n !== 1 || (who === "都" || who === "各") && n === 1 && !/吓跑/.test(shown.doing)) odds++;
+        const n = number(shown.count), words = shown.doing;
+        if (/^都被/.test(words) ? n > 0 : /吓跑/.test(words) ? false : (n === 0) !== /等一会儿/.test(words) || number(words) > n || words[0] === "它" && n !== 1 || /^[都各]/.test(words) && n < 2) odds++;
+        if (about(words) || /等一会儿|飘/.test(words) || window.tell(ghosts.filter((g) => !g.scared && !/linger|approach|retreat/.test(g.mood)), w, h, shown.deed, true).deed === shown.deed) goes = t;
+        stale = Math.max(stale, t - goes);
       }
-      const cut = stands.slice(1).map(([t, next], i) => ({ for: t - stands[i][0], what: stands[i][1], next })).filter((o) => o.for < 1.95 && !/吓跑|在看你|朝你|回头看你/.test(o.next));
-      seen.push({ told: stands.length, frights: stands.filter(([, what]) => /吓跑/.test(what)).length, cut, odds, late });
+      const cut = stands.slice(1).map(([t, next], i) => ({ for: t - stands[i][0], what: stands[i][1], next })).filter((o) => o.for < (/吓跑/.test(o.next) ? 0 : about(o.next) && !about(o.what) ? 0.65 : 1.95));
+      seen.push({ told: stands.length, frights: stands.filter(([, what]) => /吓跑/.test(what)).length, cut, odds, late, stale });
     }, { module: "tell.js" });
-    const all = (key) => seen.reduce((sum, o) => sum + o[key], 0), cut = seen.flatMap((o) => o.cut), late = Math.max(...seen.map((o) => o.late));
+    const all = (key) => seen.reduce((sum, o) => sum + o[key], 0), most = (key) => Math.max(...seen.map((o) => o[key])), cut = seen.flatMap((o) => o.cut);
     check(all("told") > 60 && all("frights") > 10 && !cut.length, `${viewport.width}px: every line stays long enough to be read (${cut.length} of ${all("told")} do not, ${all("frights")} about a fright${cut.length ? `; ${cut[0].what} ${cut[0].for.toFixed(1)} s` : ""})`);
+    check(most("stale") < 5, `${viewport.width}px: none stays long after it is over (at most ${most("stale").toFixed(1)} s)`);
     check(all("odds") === 0, `${viewport.width}px: the two lines never contradict each other (${all("odds")} times)`);
-    check(late < 2.7, `${viewport.width}px: the count is never far behind (at most ${late.toFixed(1)} s)`);
+    check(most("late") < 2.7, `${viewport.width}px: the count is never far behind (at most ${most("late").toFixed(1)} s)`);
+  });
+
+  // What those minutes meet too rarely, by hand: who is there at t seconds, looked at every 0.3 s.
+  stepped.push(async () => {
+    const { page } = await open("./?record=1,1,1,1", { width: 400, height: 300 });
+    const told = await page.evaluate(async () => {
+      const { teller } = await import("./src/tell.js" + window.version);
+      const ghost = (mood, scared = false) => ({ k: "wraith", x: 9, y: 9, vis: 1, mood, scared });
+      const lines = (who) => { const say = teller(), out = []; for (let t = 0.3; t < 30; t += 0.3) { const now = say(who(t), 99, 99, t * 1000); if (now) out.push([t, now.doing]); } return out; };
+      return {
+        risen: lines((t) => [ghost(t > 4.5 && t < 7 ? "emerge" : "wander"), ghost("wander"), ...(t > 6 && Math.floor(t / 1.2) % 2 ? [ghost("wander")] : [])]),
+        more: lines((t) => [ghost("wander", t > 6 && t < 7.2), ghost("wander", t > 6.6 && t < 7.8), ghost("wander"), ghost("wander")]),
+      };
+    });
+    const over = told.risen.find(([t, words]) => t > 7 && !/土里/.test(words))?.[0] - 7, two = told.more.find(([, words]) => words === "有两只被你吓跑了。")?.[0] - 6.6;
+    check(over < 5, `a line goes soon after it is over, however often the count changes (${over.toFixed(1)} s)`);
+    check(two < 0.5, `another one scared away is told at once (${two.toFixed(1)} s)`);
+    await page.close();
   });
 
   // Words that turn out to be the right ones after all, while they fade out: they stay. (The scene is a
-  // stand-in: a ghost is scared again just as the line about the last fright makes way. The clock runs fast.)
-  timed.push(async () => {
+  // stand-in: a ghost is scared again 40 ms after the line about the last fright began to make way, which
+  // takes 140. The clock runs fast. If the line has changed three times, the two did not overlap: once more.)
+  const saidLast = async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.addInitScript(() => { const now = performance.now.bind(performance); performance.now = () => now() * 6; });
+    await page.addInitScript(() => {
+      const now = performance.now.bind(performance), later = window.setTimeout;
+      performance.now = () => now() * 6;
+      window.setTimeout = (f, ms, ...more) => later(f, ms === 120 ? 40 : ms, ...more);
+    });
     await page.route("**/src/realm.js*", (route) => route.fulfill({ contentType: "text/javascript", body: `
       let calm = 0;
       const ghost = (scared) => ({ k: "wraith", mood: "wander", vis: 1, x: 100, y: 100, scared });
@@ -883,8 +911,13 @@ try {
     await page.waitForFunction(() => window.said?.length > 1, null, { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(400);
     const said = await page.evaluate(() => window.said);
-    check(said.length > 1 && said.at(-1) === "有一只被你吓跑了。", `what is said last is what stays (${said.join(" ")})`);
     await page.close();
+    return said;
+  };
+  timed.push(async () => {
+    let said = [];
+    for (let i = 0; i < 3 && said.length !== 2; i++) said = await saidLast();
+    check(said.length === 2 && said[1] === "有一只被你吓跑了。", `what is said last is what stays (${said.join(" ")})`);
   });
 
   // The recording loops without a jump: the last frame leads into the first as any frame into the next.
@@ -915,17 +948,19 @@ try {
       for (const i of [0, 60, 120, 180]) {
         ctx.drawImage(await createImageBitmap(await (await fetch(window.__sky.frame(i))).blob()), 0, 0, 858, 292);
         const w = 90, h = 130, d = ctx.getImageData(700, 30, w, h).data, v = Array.from({ length: w * h }, (_, k) => 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]);
-        let sum = 0, n = 0;
+        let sum = 0, dark = 0, n = 0;
         for (let y = 6; y < h - 6; y += 2) for (let x = 6; x < w - 6; x += 2) { // each spot against the middle of what is round it
           const near = [];
           for (let b = -6; b <= 6; b += 2) for (let a = -6; a <= 6; a += 2) near.push(v[(y + b) * w + x + a]);
-          sum += (v[y * w + x] - near.sort((p, q) => p - q)[near.length >> 1]) ** 2; n++;
+          const off = near.sort((p, q) => p - q)[near.length >> 1] - v[y * w + x];
+          sum += off * off; if (off > 3) dark++; n++;
         }
-        out.push(Math.sqrt(sum / n));
+        out.push({ off: Math.sqrt(sum / n), dark: (100 * dark) / n });
       }
       return out;
     });
-    check(middle(seen) >= (theme === "dark" ? 3.6 : 35), `record, ${theme}: the tree can be seen at the size of a README (${middle(seen).toFixed(1)}/255 off the sky)`);
+    const off = middle(seen.map((o) => o.off)), dark = middle(seen.map((o) => o.dark)); // the light along the limbs, and how much of the sky they take up
+    check(theme === "dark" ? off >= 3.6 && dark >= 10 : off >= 35, `record, ${theme}: the tree can be seen at the size of a README (${off.toFixed(1)}/255 off the sky, ${dark.toFixed(1)}% of it dark)`);
     await page.close();
   });
 

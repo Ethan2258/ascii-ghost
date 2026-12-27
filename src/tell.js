@@ -23,44 +23,49 @@ const ABOUT_YOU = 3;
 
 /** Tell about the ghosts on a canvas of width x height CSS pixels. `last` is the deed told before:
  *  another one is preferred, unless it concerns the visitor; or, with `keep`, the same one as long as it
- *  goes on. Returns { deed, urgent, here, count, doing, fits }: how many there are, and how few and how
- *  many there may be for what is said they do to go with it. */
+ *  goes on. Returns { deed, urgent, here, many, count, doing, fits }: how many there are, how many of them
+ *  do it, and how few and how many there may be for what is said they do to go with it. */
 export function tell(ghosts, width, height, last, keep = false) {
-  const here = ghosts.filter((g) => g.vis > 0.3 && g.x > 0 && g.x < width && g.y > 0 && g.y < height), n = here.length;
+  // One that has just been scared away is not here, though it may still be seen going.
+  const here = ghosts.filter((g) => !g.scared && g.vis > 0.3 && g.x > 0 && g.x < width && g.y > 0 && g.y < height), n = here.length;
   const count = n ? `现在有${some(n)}在。` : "现在一只也看不见。";
-  const scared = ghosts.filter((g) => g.scared).length; // seen or not: they all but vanish
-  const all = [2, Infinity], one = [1, 1];
-  if (scared) return { deed: "scared", urgent: true, here: n, count, fits: [0, Infinity], doing: scared > 1 && scared === ghosts.length ? "都被你吓跑了。" : `有${some(scared)}被你吓跑了。` };
-  if (!n) return { deed: "none", urgent: false, here: n, count, fits: [0, 0], doing: "等一会儿。" };
+  const says = (deed, urgent, many, fits, doing) => ({ deed, urgent, here: n, many, count, doing, fits });
+  const none = [0, 0], one = [1, 1], all = [2, Infinity], from = (k) => [k, Infinity];
+  const scared = ghosts.filter((g) => g.scared).length;
+  if (scared > 1 && scared === ghosts.length) return says("scared", true, scared, none, "都被你吓跑了。");
+  if (scared) return says("scared", true, scared, from(0), `有${some(scared)}被你吓跑了。`);
+  if (!n) return says("none", false, 0, none, "等一会儿。");
   const going = DEEDS.map(([deed, who, what], i) => ({ deed, urgent: i < ABOUT_YOU, what, n: here.filter(who).length })).filter((d) => d.n);
   const pick = going.find((d) => d.urgent) || going.find((d) => (d.deed === last) === keep) || going[0];
-  if (!pick) return { deed: "drift", urgent: false, here: n, count, fits: n > 1 ? all : one, doing: n > 1 ? "各飘各的。" : "它自己在飘。" };
-  const [fits, who] = pick.n < n ? [[pick.n, Infinity], `有${some(pick.n)}`] : n > 1 ? [all, "都"] : [one, "它"];
-  return { deed: pick.deed, urgent: pick.urgent, here: n, count, fits, doing: who + pick.what };
+  if (!pick) return says("drift", false, n, n > 1 ? all : one, n > 1 ? "各飘各的。" : "它自己在飘。");
+  if (pick.n < n) return says(pick.deed, pick.urgent, pick.n, from(pick.n), `有${some(pick.n)}${pick.what}`);
+  return says(pick.deed, pick.urgent, n, n > 1 ? all : one, (n > 1 ? "都" : "它") + pick.what);
 }
 
 /** What to say as time goes on. Hand the function this returns the ghosts a few times a second, with the
  *  canvas's size and the time in ms: it answers with tell()'s words when they are to change, else null.
- *  What concerns the visitor is told at once; the rest stays long enough to be read. Only the count is put
- *  right before that, once it has been wrong for a moment. */
+ *  A line stays long enough to be read, unless something about the visitor comes up: that is told soon, and
+ *  a fright at once. Only the count is put right before its time, once it has been wrong for a moment. */
 export function teller() {
   let told = null, since = 0, wrong = 0;
   return (ghosts, width, height, time) => {
     const last = told ? told.deed : "";
-    let now = tell(ghosts, width, height, last);
-    const other = now.deed !== last;
+    let now = tell(ghosts, width, height, last), over = false;
+    const other = now.deed !== last, fright = now.deed === "scared" && (other || now.many > told.many);
     since ||= time; // the opening words have their moment too, once the scene is there
-    const due = (other && now.deed === "scared") || time - since > (!told ? 600 : other && now.urgent ? 700 : 4200);
+    const stands = time - since, due = fright || stands > (!told ? 600 : !other || !now.urgent ? 4200 : told.urgent ? 2000 : 700);
     wrong = told && now.count === told.count ? 0 : wrong + 1;
     if (!due) {
       if (!told || wrong < 3) return null;
       now = tell(ghosts, width, height, last, true); // the same deed, if it still goes on
-      if (now.deed !== last) { // it is over, but was told just now: that stays, unless it is at odds with the count
-        if (now.here >= told.fits[0] && now.here <= told.fits[1]) now = { ...told, count: now.count };
-        else if (time - since < 2000) return null;
+      if (now.deed !== last || last === "scared") { // it is over, but the words can stand a little longer, unless they are at odds with the count
+        over = now.here >= told.fits[0] && now.here <= told.fits[1];
+        if (over) now = { ...told, count: now.count };
+        else if (stands < 2000) return null;
       }
     }
-    since = due || now.deed !== last ? time : Math.max(since, time - 2400); // and nothing else changes right after it
+    if (due || now.deed !== last) since = time;
+    else if (!over) since = Math.max(since, time - 2400); // and nothing else changes right after it
     told = now; wrong = 0;
     return now;
   };

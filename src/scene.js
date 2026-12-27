@@ -18,9 +18,9 @@
 //   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=a7b51577";
-import { wraithAt, poseWraith } from "./wraith.js?v=a7b51577";
-import { glyphLayer } from "./glyphs.js?v=a7b51577";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=e9e7ad9a";
+import { wraithAt, poseWraith } from "./wraith.js?v=e9e7ad9a";
+import { glyphLayer } from "./glyphs.js?v=e9e7ad9a";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links

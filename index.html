@@ -7,12 +7,12 @@
 <link rel="icon" href="./favicon.svg?v=ghost2" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/zhuque-page.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="./src/realm.js?v=a7b51577">
-<link rel="modulepreload" href="./src/tell.js?v=a7b51577">
+<link rel="modulepreload" href="./src/realm.js?v=e9e7ad9a">
+<link rel="modulepreload" href="./src/tell.js?v=e9e7ad9a">
 <script>
   // What the worker would ask for one after another is on its way at once. (Not as preloads: browsers
   // complain about one that the page itself does not use.)
-  ["./src/realm-worker.js?v=a7b51577", "./src/scene.js?v=a7b51577", "./src/util.js?v=a7b51577", "./src/wraith.js?v=a7b51577", "./src/glyphs.js?v=a7b51577"].forEach(function (f) { fetch(f).catch(function () {}); });
+  ["./src/realm-worker.js?v=e9e7ad9a", "./src/scene.js?v=e9e7ad9a", "./src/util.js?v=e9e7ad9a", "./src/wraith.js?v=e9e7ad9a", "./src/glyphs.js?v=e9e7ad9a"].forEach(function (f) { fetch(f).catch(function () {}); });
 </script>
 <script>
   try {
@@ -262,4 +262,4 @@
 </section>
 
 <!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; node tools/version.mjs renews it -->
-<script type="module" src="./src/main.js?v=a7b51577"></script>
+<script type="module" src="./src/main.js?v=e9e7ad9a"></script>
