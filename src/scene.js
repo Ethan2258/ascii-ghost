@@ -18,9 +18,9 @@
 //   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=12959bea";
-import { wraithAt, poseWraith } from "./wraith.js?v=12959bea";
-import { glyphLayer } from "./glyphs.js?v=12959bea";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=e3b83442";
+import { wraithAt, poseWraith } from "./wraith.js?v=e3b83442";
+import { glyphLayer } from "./glyphs.js?v=e3b83442";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -812,7 +812,7 @@ export function mount(canvas, opts = {}) {
       g.flare += (wantFlare - g.flare) * Math.min(1, dt * 3);
       const wantCurl = g.mood === "hover" || g.mood === "linger" ? 1 : g.mood === "circle" ? 0.6 : 0.2;
       g.curl += (wantCurl - g.curl) * Math.min(1, dt * 1.2);
-      g.startle *= Math.exp(-dt * 0.9);
+      g.startle *= Math.exp(-dt * (reducedMotion.matches ? 4.5 : 0.9)); // as soon over where less motion is asked for, though all else is slower there
       g.scatter = (g.scatter || 0) * Math.exp(-dt * 0.7);
       g.wave += dt * (1.6 + g.startle * 5 + Math.hypot(g.vx, g.vy) * 0.012);
       let lx = g.vx, ly = g.vy * 0.3 + 4, ll = Math.hypot(lx, ly) || 1;
@@ -854,7 +854,7 @@ export function mount(canvas, opts = {}) {
     // now and then a few words surface in the fog, letter by letter, and sink again
     if (!embed && (nextWhisper -= dt) <= 0) {
       const text = WHISPERS[(Math.random() * WHISPERS.length) | 0];
-      whisper = { text, t0: time, i: Math.floor(cols * (0.15 + Math.random() * 0.6)), j: Math.floor(rows * (0.12 + Math.random() * 0.5)) };
+      whisper = { text, t0: time, u: 0.15 + Math.random() * 0.6, v: 0.12 + Math.random() * 0.5 }; // begins at these shares of the width and the height
       nextWhisper = 22 + Math.random() * 26;
     }
     if (whisper && time - whisper.t0 > 7) whisper = null;
@@ -1397,13 +1397,13 @@ export function mount(canvas, opts = {}) {
     targetCtx.restore();
 
     if (whisper) {
-      const age = t - whisper.t0;
+      const age = t - whisper.t0, i = Math.max(0, Math.min(Math.floor(cols * whisper.u), cols - 2 * whisper.text.length)), j = Math.floor(rows * whisper.v);
       for (let n = 0; n < whisper.text.length; n++) {
         const a = smoothstep(0, 1.2, age - n * 0.09) * (1 - smoothstep(4.2, 6.8, age)) * (0.75 + 0.25 * Math.sin(t * 3 + n));
-        const k = whisper.j * cols + whisper.i + n * 2;
+        const k = j * cols + i + n * 2;
         if (a <= 0.02 || whisper.text[n] === " " || trail[k] > 0.1) continue;
         targetCtx.fillStyle = rgba(tint(pal.whisper, pal, shade[k] / 255), 0.42 * a * (1 - 0.8 * (avoid[k] || 0)));
-        targetCtx.fillText(whisper.text[n], (whisper.i + n * 2 + 0.5) * cw, (whisper.j + 0.5) * ch + Math.sin(t * 1.3 + n * 0.7) * 1.5);
+        targetCtx.fillText(whisper.text[n], (i + n * 2 + 0.5) * cw, (j + 0.5) * ch + Math.sin(t * 1.3 + n * 0.7) * 1.5);
       }
     }
     for (const rp of ripples) {
