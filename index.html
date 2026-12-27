@@ -89,6 +89,9 @@
 
   /* ── below ─────────────────────────────────────────────────────────────── */
   .soil { scroll-margin-top: -2px; /* wholly past the scene, so that it rests */ position: relative; padding: clamp(64px, 7vw, 104px) var(--side) 0; color: var(--bone); background: linear-gradient(#050707, #0a0e0d 30%, #0a0e0d 70%, #030404); }
+  /* It is night in the ground in either theme. That also spares it from being styled anew in every frame
+     of a theme switch, as whatever inherits the blending colours is. */
+  .soil { --sky: #060808; --ink: #e4eae7; --fire: #b9ecd6; }
   .dirt, .roots { position: absolute; inset: 0; overflow: hidden; font: 400 12px/14px var(--mono); white-space: pre; color: #a9b3af; opacity: .27; pointer-events: none; user-select: none; contain: strict; }
   .roots { opacity: .55; mask-image: linear-gradient(transparent, #000 40px); }
   .who, .layer, .deep { position: relative; }
