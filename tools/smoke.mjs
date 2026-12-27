@@ -601,11 +601,13 @@ try {
     await page.close();
   });
 
-  // What only a run of the scene shows, stepped by hand with the same random numbers every time.
-  const play = async (viewport, theme, runs, body, { more = null, module = null, words = false } = {}) => {
+  // What only a run of the scene shows, stepped by hand with the same random numbers every time. `unseen`:
+  // only where the ghosts are is looked at, never the picture, so that nothing needs to be painted.
+  const play = async (viewport, theme, runs, body, { more = null, module = null, words = false, unseen = false, calm = false } = {}) => {
     const { page, errors } = await open("./?record=1,1,1,1", viewport);
     await page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
-    const result = await page.evaluate(async ({ w, h, theme, runs, body, more, module, words }) => {
+    if (calm) await page.emulateMedia({ reducedMotion: "reduce" });
+    const result = await page.evaluate(async ({ w, h, theme, runs, body, more, module, words, unseen }) => {
       window.requestAnimationFrame = () => 0;
       if (module) Object.assign(window, await import(`./src/${module}${window.version}`)); // what it exports, at hand
       if (words) delete document.documentElement.dataset.record; // the page's own text, not there while recording
@@ -622,12 +624,17 @@ try {
         await new Promise((r) => setTimeout(r, 100));
         const light = (x, y, w, h) => { const d = ctx.getImageData(x, y, w, h).data, out = new Float32Array(d.length / 4); for (let k = 0; k < out.length; k++) out[k] = 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]; return out; };
         // steps it on without painting, which is most of the work; sky.redraw() then shows how it stands
-        const pass = (seconds, dt) => { ctx.fillText = ctx.drawImage = () => {}; sky.simulate(seconds, dt); delete ctx.fillText; delete ctx.drawImage; };
-        await look({ sky, canvas, pass, light, w, h, seen, more });
+        const brush = unseen ? CanvasRenderingContext2D.prototype : ctx, { fillText, drawImage } = brush;
+        const pass = (seconds, dt) => { brush.fillText = brush.drawImage = () => {}; sky.simulate(seconds, dt); Object.assign(brush, { fillText, drawImage }); };
+        const size = async (w, h) => { // the scene follows a little later
+          Object.assign(canvas.style, { width: `${w}px`, height: `${h}px` });
+          for (let i = 0; i < 250 && (canvas.width !== w || canvas.height !== h); i++) await new Promise((r) => setTimeout(r, 20));
+        };
+        await look({ sky, ctx, pass, light, size, w, h, seen, more });
         sky.destroy(); canvas.remove();
       }
       return seen;
-    }, { w: viewport.width, h: viewport.height, theme, runs, body: String(body), more, module, words });
+    }, { w: viewport.width, h: viewport.height, theme, runs, body: String(body), more, module, words, unseen });
     check(errors.length === 0, `${viewport.width}px, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
     return result;
@@ -643,7 +650,7 @@ try {
           pass(0.5, 1 / more);
           for (const g of sky.debug()) if (Number.isFinite(g.bend)) seen.push(Math.abs(g.bend));
         }
-      }, { more: hz });
+      }, { more: hz, unseen: true });
       return seen.reduce((a, b) => a + b, 0) / seen.length;
     }));
     const ratio = bend[0] / bend[1];
@@ -651,20 +658,39 @@ try {
   });
 
   // A phone is turned, or a window made smaller: whoever is in the picture stays in it, and in one piece.
-  for (const [from, to] of [[[844, 390], [390, 844]], [[1280, 800], [640, 800]]]) stepped.push(async () => {
-    const seen = await play({ width: from[0], height: from[1] }, "dark", 12, async ({ sky, canvas, pass, w, h, seen, more: [w1, h1] }) => {
+  for (const [from, to] of [[[844, 390], [390, 844]], [[390, 844], [844, 390]], [[1280, 800], [640, 800]]]) stepped.push(async () => {
+    const seen = await play({ width: from[0], height: from[1] }, "dark", 12, async ({ sky, pass, size, w, h, seen, more: [w1, h1] }) => {
       const there = (w, h) => sky.debug().filter((g) => g.vis > 0.3 && g.x > 0 && g.x < w && g.y > 0 && g.y < h).length;
       const bends = () => sky.debug().map((g) => g.bend); // of the body, from the head's axis
       pass(15, 1 / 20);
       const before = there(w, h), bent = bends();
-      canvas.style.width = w1 + "px"; canvas.style.height = h1 + "px";
-      dispatchEvent(new Event("resize"));
-      await new Promise((r) => setTimeout(r, 200));
+      await size(w1, h1);
       seen.push([before, there(w1, h1), Math.max(...bends().map((b, i) => Math.abs(b - bent[i])))]);
-    }, { more: to });
+    }, { more: to, unseen: true });
     const [before, after] = [0, 1].map((i) => seen.reduce((sum, o) => sum + o[i], 0)), torn = Math.max(...seen.map((o) => o[2]));
     check(before > 15 && after >= before * 0.9, `${from.join("x")} to ${to.join("x")}: the ghosts stay in the picture (${after} of ${before})`);
     check(torn < 0.2, `${from.join("x")} to ${to.join("x")}: and their bodies as they were (bent by ${torn.toFixed(2)} rad at most)`);
+  });
+
+  // The words that surface in the fog now and then: whole on a phone too, and when it is turned meanwhile.
+  for (const turned of [false, true]) stepped.push(async () => {
+    const seen = await play(turned ? { width: 844, height: 390 } : { width: 390, height: 844 }, "dark", 24, async ({ sky, ctx, pass, size, h, seen, more: turned }) => {
+      const letters = () => { // how far to the right they are
+        const at = [];
+        ctx.drawImage = () => {}; ctx.fillText = (ch, x) => { if (/[a-z]/.test(ch)) at.push(x); };
+        sky.redraw();
+        delete ctx.drawImage; delete ctx.fillText;
+        return at;
+      };
+      for (let t = 0; t < 30 && !letters().length; t += 0.5) pass(0.5, 0.25);
+      pass(2.5, 0.25);
+      const all = letters();
+      if (turned) await size(h, 844);
+      const now = letters();
+      seen.push([all.length, now.length, Math.max(...now)]);
+    }, { more: turned, unseen: true });
+    const shown = seen.filter(([all]) => all > 2), broken = shown.filter(([, now, right]) => !now || right > 387);
+    check(shown.length > 15 && !broken.length, `phone${turned ? ", turned" : ""}: the words in the fog are not cut off (${broken.length} of ${shown.length} are)`);
   });
 
   // The dark graveyard: the stones stand out against the sky on a phone as on a desktop, and the mist
@@ -741,7 +767,7 @@ try {
         }
         for (const n of coming) if (!ghosts.some((g) => name(g) === n)) coming.delete(n);
       }
-    });
+    }, { unseen: true });
     check(seen.length > 40 && Math.min(...seen) > 125, `each arrives in a place of its own (${seen.length} came, the nearest ${Math.round(Math.min(...seen))} px from another)`);
   });
 
@@ -847,41 +873,54 @@ try {
     await page.close();
   });
 
-  // The two lines over many minutes, half of them with a visitor who scares a ghost now and then, by a
-  // finger on a phone and a mouse on a desktop. Whatever they say stays long enough to be read, unless something about the
-  // visitor comes up, but not long after it is over; they never contradict each other; and the count is
-  // never far behind.
-  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) stepped.push(async () => {
-    const seen = await play(viewport, "dark", 12, ({ sky, pass, w, h, seen }) => {
-      const say = window.teller(), right = {}, stands = [], visited = seen.length % 2, mouse = visited && w > 640, away = -1e5;
-      const about = (words) => /吓跑|在看你|朝你|回头看你/.test(words), number = (words) => { const m = /有(.)只/.exec(words); return m ? "零一两三四五六七八九十".indexOf(m[1]) : 0; };
+  // The two lines over many minutes, half of them with a visitor who scares a ghost now and then: with a
+  // mouse on a desktop, with a finger on a phone, and with a finger where less motion is asked for, so that
+  // the scene goes at a fifth of its speed. Whatever they say stays long enough to be read, unless something
+  // about the visitor comes up, but not long after it is over; they never contradict each other; the count
+  // is never far behind; and who is to be seen is counted.
+  for (const [viewport, calm] of [[{ width: 1280, height: 800 }], [{ width: 390, height: 844 }], [{ width: 390, height: 844 }, true]]) stepped.push(async () => {
+    const seen = await play(viewport, "dark", 12, ({ sky, pass, w, h, seen, more: pace }) => {
+      const say = window.teller(), right = {}, cut = [], visited = seen.length % 2, mouse = visited && w > 640, away = -1e5;
+      const about = (words) => /吓跑|在看你|朝你|回头看你/.test(words), some = (words) => { const m = /有(.)只/.exec(words); return m ? "零一两三四五六七八九十".indexOf(m[1]) : 0; };
       const at = (type, x, y) => document.body.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true }));
-      let shown = null, late = 0, odds = 0, stale = 0, goes = 0, tapped = 0, moved = 0, look = 0.3;
+      let shown = null, told = 0, frights = 0, first = 0, reworded = 0, late = 0, few = 0, enough = 0, odds = 0, stale = 0, goes = 0, tapped = 0, moved = 0, look = 0.3;
       at("pointermove", away, away);
       for (let t = 0; t < 60; ) {
-        t += look; pass(look, 1 / 30); look = 0.3;
-        const ghosts = sky.debug(), target = visited && t > tapped + 9 && ghosts.find((g) => g.vis > 0.6 && !g.scared && g.x > 20 && g.x < w - 20 && g.y > 20 && g.y < h - 60);
+        t += look; pass(look * pace, 1 / 30); look = 0.3;
+        const ghosts = sky.debug(), there = ghosts.filter((g) => g.vis > 0.3 && g.x > 0 && g.x < w && g.y > 0 && g.y < h);
+        const target = visited && t > tapped + 9 && there.find((g) => g.vis > 0.6 && !g.scared && g.x > 20 && g.x < w - 20 && g.y > 20 && g.y < h - 60);
         if (!mouse) at("pointermove", away, away); // the finger is gone again
         else if (t > moved + 5) { moved = t; at("pointermove", w * (0.3 + 0.5 * Math.random()), h * (0.2 + 0.5 * Math.random())); }
         right[window.tell(ghosts, w, h, "").count] = t;
         const now = say(ghosts, w, h, t * 1000 + 1);
-        if (now) { if (!shown || now.deed !== shown.deed || now.many > shown.many && now.deed === "scared") stands.push([t, now.doing]); shown = now; goes = t; }
+        if (now) {
+          if (!shown || now.deed !== shown.deed || now.deed === "scared" && now.many > shown.many) { // another line, not the same with its number put right
+            const sooner = shown && about(now.doing) && !about(shown.doing);
+            if (shown && now.deed !== "scared" && (t - first < (sooner ? 0.65 : 1.95) || t - reworded < (sooner ? 0.65 : 1.95))) cut.push(`${shown.doing} ${(t - reworded).toFixed(1)} s`);
+            first = t; told++;
+            if (now.deed === "scared") frights++;
+          }
+          if (now.doing !== shown?.doing) reworded = t;
+          shown = now; goes = t;
+        }
         if (target) { at("pointermove", target.x + 6, target.y + 4); at("pointerdown", target.x + 6, target.y + 4); tapped = moved = t; look = 0.12; }
-        if (!shown) continue;
+        if (!shown) { enough = t; continue; }
         late = Math.max(late, t - (right[shown.count] ?? 0));
-        const n = number(shown.count), words = shown.doing;
-        if (/^都被/.test(words) ? n > 0 : /吓跑/.test(words) ? false : (n === 0) !== /等一会儿/.test(words) || number(words) > n || words[0] === "它" && n !== 1 || /^[都各]/.test(words) && n < 2) odds++;
-        if (about(words) || /等一会儿|飘/.test(words) || window.tell(ghosts.filter((g) => !g.scared && !/linger|approach|retreat/.test(g.mood)), w, h, shown.deed, true).deed === shown.deed) goes = t;
+        const n = some(shown.count), words = shown.doing, deed = shown.deed, fright = ghosts.some((g) => g.scared);
+        if (n >= there.length) enough = t;
+        few = Math.max(few, t - enough);
+        if (/^都被/.test(words) ? n > 0 : deed === "scared" ? false : fright || (n === 0) !== /等一会儿/.test(words) || some(words) > n || words[0] === "它" && n !== 1 || /^[都各]|另一只/.test(words) && n < 2) odds++;
+        if (deed === "scared" ? fright : window.tell(ghosts.filter((g) => !g.scared && (g.mood === deed || !/linger|approach|retreat/.test(g.mood))), w, h, deed, true).deed === deed) goes = t;
         stale = Math.max(stale, t - goes);
       }
-      const cut = stands.slice(1).map(([t, next], i) => ({ for: t - stands[i][0], what: stands[i][1], next })).filter((o) => o.for < (/吓跑/.test(o.next) ? 0 : about(o.next) && !about(o.what) ? 0.65 : 1.95));
-      seen.push({ told: stands.length, frights: stands.filter(([, what]) => /吓跑/.test(what)).length, cut, odds, late, stale });
-    }, { module: "tell.js" });
-    const all = (key) => seen.reduce((sum, o) => sum + o[key], 0), most = (key) => Math.max(...seen.map((o) => o[key])), cut = seen.flatMap((o) => o.cut);
-    check(all("told") > 60 && all("frights") > 10 && !cut.length, `${viewport.width}px: every line stays long enough to be read (${cut.length} of ${all("told")} do not, ${all("frights")} about a fright${cut.length ? `; ${cut[0].what} ${cut[0].for.toFixed(1)} s` : ""})`);
-    check(most("stale") < 5, `${viewport.width}px: none stays long after it is over (at most ${most("stale").toFixed(1)} s)`);
-    check(all("odds") === 0, `${viewport.width}px: the two lines never contradict each other (${all("odds")} times)`);
-    check(most("late") < 2.7, `${viewport.width}px: the count is never far behind (at most ${most("late").toFixed(1)} s)`);
+      seen.push({ told, frights, cut, odds, late, few, stale });
+    }, { more: calm ? 0.2 : 1, module: "tell.js", unseen: true, calm });
+    const all = (key) => seen.reduce((sum, o) => sum + o[key], 0), most = (key) => Math.max(...seen.map((o) => o[key])), cut = seen.flatMap((o) => o.cut), where = `${viewport.width}px${calm ? ", less motion" : ""}`;
+    check(all("told") > 60 && all("frights") > 10 && !cut.length, `${where}: every line stays long enough to be read (${cut.length} of ${all("told")} do not, ${all("frights")} about a fright${cut.length ? `; ${cut[0]}` : ""})`);
+    check(most("stale") < 5, `${where}: none stays long after it is over (at most ${most("stale").toFixed(1)} s)`);
+    check(all("odds") === 0, `${where}: the two lines never contradict each other or a fright (${all("odds")} times)`);
+    check(most("late") < 2.7, `${where}: the count is never far behind (at most ${most("late").toFixed(1)} s)`);
+    check(most("few") < 3, `${where}: nobody in sight goes uncounted for long (at most ${most("few").toFixed(1)} s)`);
   });
 
   // What those minutes meet too rarely, by hand: who is there at t seconds, looked at every 0.3 s.
@@ -890,15 +929,20 @@ try {
     const told = await page.evaluate(async () => {
       const { teller } = await import("./src/tell.js" + window.version);
       const ghost = (mood, scared = false) => ({ k: "wraith", x: 9, y: 9, vis: 1, mood, scared });
-      const lines = (who) => { const say = teller(), out = []; for (let t = 0.3; t < 30; t += 0.3) { const now = say(who(t), 99, 99, t * 1000); if (now) out.push([t, now.doing]); } return out; };
+      const lines = (who, what = "doing") => { const say = teller(), out = []; for (let t = 0.3; t < 30; t += 0.3) { const now = say(who(t), 99, 99, t * 1000); if (now) out.push([t, now[what]]); } return out; };
       return {
         risen: lines((t) => [ghost(t > 4.5 && t < 7 ? "emerge" : "wander"), ghost("wander"), ...(t > 6 && Math.floor(t / 1.2) % 2 ? [ghost("wander")] : [])]),
         more: lines((t) => [ghost("wander", t > 6 && t < 7.2), ghost("wander", t > 6.6 && t < 7.8), ghost("wander"), ghost("wander")]),
+        fewer: lines((t) => [ghost("wander", t > 6 && t < 7.2 || t > 8.1 && t < 9.3), ghost("wander", t > 6 && t < 7.2), ghost("wander", t > 6 && t < 7.2), ghost("wander")]),
+        gone: lines((t) => [ghost("wander"), ghost("wander"), ...(t < 6 ? [ghost("wander")] : [])], "count"),
       };
     });
-    const over = told.risen.find(([t, words]) => t > 7 && !/土里/.test(words))?.[0] - 7, two = told.more.find(([, words]) => words === "有两只被你吓跑了。")?.[0] - 6.6;
+    const after = (lines, from, words) => lines.find(([t, now]) => t > from && words.test(now))?.[0] - from;
+    const over = after(told.risen, 7, /^(?!.*土里)/), two = after(told.more, 6.6, /有两只被你吓跑了/), one = after(told.fewer, 8.1, /有一只被你吓跑了/), left = after(told.gone, 6, /有两只在/);
     check(over < 5, `a line goes soon after it is over, however often the count changes (${over.toFixed(1)} s)`);
     check(two < 0.5, `another one scared away is told at once (${two.toFixed(1)} s)`);
+    check(one < 0.5, `so is one scared away after three others (${one.toFixed(1)} s)`);
+    check(left < 1, `the count is put right within a second (${left.toFixed(1)} s)`);
     await page.close();
   });
 
