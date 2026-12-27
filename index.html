@@ -42,6 +42,7 @@
     --type: "Zhuque", "FangSong", "STFangsong", "Songti SC", serif;
     --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
     --side: max(20px, 5.6vw);
+    --big: clamp(min(27px, 6.2vw), 2.95vw, 46px); /* the longest line told is 14 characters: one line on a phone too */
     color-scheme: dark;
   }
   :root[data-theme="light"] { --sky: #c3cac7; --ink: #0a0d0c; --fire: #1f4d3f; color-scheme: light; }
@@ -78,7 +79,7 @@
   :root[data-theme="dark"] .day, :root[data-theme="light"] .night { display: none; }
 
   .now { position: relative; z-index: 1; width: fit-content; max-width: 100%; padding: clamp(102px, 14vh, 150px) var(--side) 0; }
-  .count { font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; }
+  .count { font-size: var(--big); line-height: 1.5; }
   .doing { display: block; min-height: 1.5em; }
   .how { margin-top: 1em; font-size: clamp(17px, 1.35vw, 20px); line-height: 1.8; opacity: .92; }
   .touch { display: none; }
@@ -96,7 +97,7 @@
   .roots { opacity: .55; mask-image: linear-gradient(transparent, #000 40px); }
   .who, .layer, .deep { position: relative; }
   .who { width: fit-content; max-width: 40em; }
-  .who h2 { margin-bottom: .3em; font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; color: #e4eae7; }
+  .who h2 { margin-bottom: .3em; font-size: var(--big); line-height: 1.5; color: #e4eae7; }
 
   .layer { margin-top: calc(var(--days) * 3.6px + 44px); padding: 64px 0 0 13.5vw; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 4vw; align-items: start; }
   .layer li { grid-column: var(--at); margin-top: calc(var(--below, 0) * 32px); }
@@ -109,7 +110,7 @@
   .layer a:is(:hover, :focus-visible) :is(h3, pre) { color: #b9ecd6; }
 
   .deep { margin-top: clamp(130px, 13vw, 200px); padding-bottom: 34px; }
-  .deep .quiet { width: fit-content; font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; color: #e4eae7; }
+  .deep .quiet { width: fit-content; font-size: var(--big); line-height: 1.5; color: #e4eae7; }
   .deep footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 40px; margin-top: clamp(64px, 7vw, 110px); font-size: 16px; }
   .deep footer p { width: fit-content; }
   .deep footer a { white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
