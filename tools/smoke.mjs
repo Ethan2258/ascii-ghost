@@ -751,14 +751,14 @@ try {
       const canvas = document.createElement("canvas"), P = CanvasRenderingContext2D.prototype, { fillText } = P;
       canvas.style.cssText = "position:fixed;left:0;top:0;width:1280px;height:800px";
       document.body.append(canvas);
-      let n = 0;
-      P.fillText = function (s, x, y) { if (this.canvas !== canvas && /[.:]/.test(s) && y < 690) n++; return fillText.call(this, s, x, y); };
+      const n = { air: 0, earth: 0 };
+      P.fillText = function (s, x, y) { if (this.canvas !== canvas && /[.:]/.test(s)) n[y < 690 ? "air" : "earth"]++; return fillText.call(this, s, x, y); };
       const { mount } = await import("./src/scene.js" + window.version), sky = mount(canvas, { gpu: false });
-      await new Promise((r) => setTimeout(r, 600));
+      sky.warm(false); // paints it now
       sky.destroy(); P.fillText = fillText;
       return n;
     });
-    check(specks === 0, `no specks in the air round the branches (${specks})`);
+    check(specks.air === 0 && specks.earth > 50, `no specks in the air round the branches (${specks.air}, and ${specks.earth} in the earth)`);
     await page.close();
   });
 

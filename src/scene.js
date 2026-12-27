@@ -18,9 +18,9 @@
 //   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=f35c7587";
-import { wraithAt, poseWraith } from "./wraith.js?v=f35c7587";
-import { glyphLayer } from "./glyphs.js?v=f35c7587";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=53b259f8";
+import { wraithAt, poseWraith } from "./wraith.js?v=53b259f8";
+import { glyphLayer } from "./glyphs.js?v=53b259f8";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -42,7 +42,7 @@ const THEMES = {
     socket: [3, 5, 5], hollow: 0.92, ripple: [170, 196, 186], flashC: [178, 198, 194], mist: [90, 112, 104, 0.46], mistAbove: 0.85, whisper: [150, 168, 160],
   },
   // light: a dead, overcast day; low grey-green light, darker overhead, near-black graves
-  // under a heavy vignette, pale fog lying on the ground, and the ghosts as dark shadow
+  // under a light vignette, pale fog drifting among them, and the ghosts as dark shadow
   light: {
     key: "light",
     page: [184, 191, 189], skyTop: [148, 157, 155], sky: [226, 231, 228], edge: [26, 32, 31, 0.32],
@@ -208,6 +208,7 @@ export function mount(canvas, opts = {}) {
     for (let k = 0; k < n; k++) if (ground[k] > 0) groundTile[(((k / cols) | 0) / TILE_Y | 0) * tileCols + (((k % cols) / TILE_X) | 0)] = 1;
     caches = {};
     prewarm();
+    measure(); // before anyone arrives: they keep clear of the text
 
     if (rec) ghosts = recordCast();
     else if (!ghosts.length) {
@@ -218,7 +219,6 @@ export function mount(canvas, opts = {}) {
       ghosts.push(bg);
       ghosts.push(spawnGhost("side", Math.random, "wraith"));
     }
-    measure();
   }
 
   /** Graves, crosses and a dead tree on a low rise, drawn once and read back per cell. */
@@ -948,6 +948,7 @@ export function mount(canvas, opts = {}) {
     });
     // the head leans with the shoulders (worked out in updateSpine)
     const tilt = g.tilt || 0, ct = Math.cos(tilt), st = Math.sin(tilt);
+    g.eyes = null;
     const depth = ((embed ? 0.62 : 0.45) + (embed ? 0.38 : 0.55) * g.z) * g.vis * (K.alpha || 1); // the README is small: keep far ones readable
     if (depth < 0.02) return;
     const tick = Math.floor(t * 18);
@@ -971,7 +972,6 @@ export function mount(canvas, opts = {}) {
     const form = g.mood === "materialize" ? clamp(g.moodT / 2.0, 0, 1) : 0;
     const reach1 = r * slim * 1.35, reach2 = reach1 ** 2;
     const headR = form > 0.01 ? Infinity : pose.radius; // swirling, the head may be anywhere
-    g.eyes = null;
     // Under some three characters from eye to eye, cutting them from the characters takes the bridge of
     // the nose too: such a face keeps its characters and has its hollows only drawn over them.
     const small = pose.eyes ? smoothstep(3.2, 2.4, ((pose.eyes[1].cx - pose.eyes[0].cx) * r) / cw) : 0;

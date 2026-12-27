@@ -7,12 +7,12 @@
 <link rel="icon" href="./favicon.svg?v=ghost2" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/zhuque-page.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="./src/realm.js?v=f35c7587">
-<link rel="modulepreload" href="./src/tell.js?v=f35c7587">
+<link rel="modulepreload" href="./src/realm.js?v=53b259f8">
+<link rel="modulepreload" href="./src/tell.js?v=53b259f8">
 <script>
   // What the worker would ask for one after another is on its way at once. (Not as preloads: browsers
   // complain about one that the page itself does not use.)
-  ["./src/realm-worker.js?v=f35c7587", "./src/scene.js?v=f35c7587", "./src/util.js?v=f35c7587", "./src/wraith.js?v=f35c7587", "./src/glyphs.js?v=f35c7587"].forEach(function (f) { fetch(f).catch(function () {}); });
+  ["./src/realm-worker.js?v=53b259f8", "./src/scene.js?v=53b259f8", "./src/util.js?v=53b259f8", "./src/wraith.js?v=53b259f8", "./src/glyphs.js?v=53b259f8"].forEach(function (f) { fetch(f).catch(function () {}); });
 </script>
 <script>
   try {
@@ -126,7 +126,7 @@
     .soil { padding-top: 128px; } /* room for the roots, over the words here */
     .layer { margin-top: calc(var(--days) * 2px + 36px); padding-top: 48px; grid-template-columns: 1fr; gap: 52px; }
   }
-  @media (max-height: 560px) { .down { bottom: 7px; padding: 0; font-size: 15px; } .now { padding-top: 76px; } .count { font-size: 26px; } .how { margin-top: .4em; font-size: 16px; } }
+  @media (max-height: 560px) { .down { bottom: 7px; padding: 0; font-size: 15px; } .now { padding-top: 76px; } .count { font-size: min(26px, var(--big)); } .how { margin-top: .4em; font-size: 16px; } }
   @media (prefers-reduced-motion: reduce) { :root, .realm::before, .realm::after, .soil::before { transition: none; } html { scroll-behavior: auto; } }
   @media (forced-colors: active) { #sky, .dirt, .roots { display: none; } }
 
@@ -262,4 +262,4 @@
 </section>
 
 <!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; node tools/version.mjs renews it -->
-<script type="module" src="./src/main.js?v=f35c7587"></script>
+<script type="module" src="./src/main.js?v=53b259f8"></script>

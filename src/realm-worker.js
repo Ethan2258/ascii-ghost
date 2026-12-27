@@ -4,10 +4,10 @@
 //
 // scene.js expects a page. The little it uses of one is stood in for below, from what realm.js sends.
 // If scene.js starts using something new of the page, add it here too.
-import { mount } from "./scene.js?v=f35c7587";
-import "./util.js?v=f35c7587"; // scene.js's own imports, named here so that all four are fetched at once
-import "./wraith.js?v=f35c7587";
-import "./glyphs.js?v=f35c7587";
+import { mount } from "./scene.js?v=53b259f8";
+import "./util.js?v=53b259f8"; // scene.js's own imports, named here so that all four are fetched at once
+import "./wraith.js?v=53b259f8";
+import "./glyphs.js?v=53b259f8";
 
 const page = { width: 0, height: 0, dpr: 1, reduced: false, avoid: [], dim: [] };
 
