@@ -270,7 +270,7 @@ try {
         say([g("wander"), g("wander", { x: -50 }), g("wander", { vis: 0.1 }), g("wander")]), say([g("linger", { scared: true }), g("wander")])];
     });
     const wanted = ["现在一只也看不见。等一会儿。", "现在有一只在。它自己在飘。", "现在有三只在。有一只在看你。", "现在有两只在。都在看你。", "现在有两只在。有一只停在半空，四处看。",
-      "现在有两只在。各飘各的。", "现在有两只在。有一只被你吓跑了。"];
+      "现在有两只在。各飘各的。", "现在有一只在。有一只被你吓跑了。"]; // scared away: no longer here, though still to be seen
     check(words.join() === wanted.join(), `the lines say what is going on${words.join() === wanted.join() ? "" : ": " + words.join(" ")}`);
     await page.waitForFunction(() => window.ghostRealm?.thread === "worker");
     await page.evaluate(() => window.ghostRealm.simulate(6));
