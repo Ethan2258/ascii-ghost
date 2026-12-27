@@ -2,8 +2,8 @@
 // Every script in src/ and tools/ must parse as an ES module. Each module in src/ is then
 // linked the way a browser links it, without running it: every import must name a file
 // that exists and an export that file provides, and bare specifiers fail, since the page
-// has no import map. Every local file index.html links to must exist, and the ?v= the
-// scripts are asked for under must be up to date. Runs in about a second; tools/smoke.mjs is
+// has no import map. Every local file index.html links to must exist, it must ask ahead for all
+// the worker needs, and the ?v= the scripts are asked for under must be up to date. Runs in about a second; tools/smoke.mjs is
 // the full check in a real browser.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -102,12 +102,23 @@ for (const file of src) named(file, /\bnew\s+URL\s*\(\s*["'](\.{1,2}\/[^"']+)["'
 for (const file of tools) named(file, /^\s*(?:import\s*["'](\.{1,2}\/[^"']+)["']|(?:import|export)\b[^"'()]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["'])/gm);
 
 // 3. Local files index.html links to, and the scripts it names.
-const html = join(root, "index.html");
-for (const m of readFileSync(html, "utf8").matchAll(/\b(?:src|href)="([^"]*)"|"(\.\/src\/[^"]*)"/g)) {
+const html = join(root, "index.html"), page = readFileSync(html, "utf8");
+for (const m of page.matchAll(/\b(?:src|href)="([^"]*)"|"(\.\/src\/[^"]*)"/g)) {
   const path = (m[1] ?? m[2]).split(/[?#]/)[0];
   if (!path || path.startsWith("//") || /^[a-z][\w+.-]*:/i.test(path)) continue;
   if (!existsSync(join(root, path))) fail(html, `links to ${path}, which does not exist`);
 }
+
+// What the worker needs, directly or not, the page asks for all at once: a file that its list leaves out
+// would hold the scene up for one more round trip.
+const needed = new Set();
+const need = (file) => {
+  if (needed.has(file) || !existsSync(file)) return;
+  needed.add(file);
+  if (!page.includes(`"./${rel(file)}`)) fail(html, `does not ask for ./${rel(file)} ahead, which the worker needs`);
+  for (const m of readFileSync(file, "utf8").matchAll(/\b(?:import|from)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) need(target(file, m[1]));
+};
+need(join(root, "src", "realm-worker.js"));
 
 // 4. Scripts are asked for under the version of what is in src/ now (see tools/version.mjs).
 for (const [file] of outdated()) fail(file, "asks for scripts under an old ?v=, so visitors would get old and new files mixed: run node tools/version.mjs");

@@ -1,8 +1,8 @@
 // The page around the scene: the theme switch (in-scene palette blend synced with CSS), the lines
 // that tell what the ghosts are doing, the ground below, and record mode. The scene itself runs in a
 // worker (realm.js), except in record mode, whose frame(i) hands back each picture at once.
-import { mountRealm } from "./realm.js?v=7797ef2d";
-import { tell } from "./tell.js?v=7797ef2d";
+import { mountRealm } from "./realm.js?v=f35c7587";
+import { tell } from "./tell.js?v=f35c7587";
 
 const canvas = document.getElementById("sky");
 const params = new URLSearchParams(location.search);
@@ -12,7 +12,7 @@ if (params.has("record")) {
   // ?record=1320,450,240,24[,scale][&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
   // with &embed it is drawn on GitHub's README background colour, with no backdrop of its own.
   const [width, height, frames, fps, scale] = (params.get("record") || "").split(",").map(Number);
-  import("./scene.js?v=7797ef2d").then(({ mount }) => {
+  import("./scene.js?v=f35c7587").then(({ mount }) => {
     const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, scale: scale || 1, embed: params.has("embed") } });
     sky.setTheme(params.get("theme") === "light");
     window.__sky = sky;
@@ -59,7 +59,7 @@ if (params.has("record")) {
   watch(sky, remeasure);
 
   // Below ground nothing moves: it is laid out once the page above is up and running.
-  const below = () => import("./soil.js?v=7797ef2d").then(({ dig }) => dig(document.querySelector(".soil")));
+  const below = () => import("./soil.js?v=f35c7587").then(({ dig }) => dig(document.querySelector(".soil")));
   document.fonts.ready.then(() => (window.requestIdleCallback ? requestIdleCallback(below, { timeout: 600 }) : setTimeout(below, 200)));
 }
 

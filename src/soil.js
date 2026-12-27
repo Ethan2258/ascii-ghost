@@ -1,7 +1,7 @@
 // Under the graves: earth, roots and what is buried there, all in the realm's own characters.
 // Plain text in a few <pre>s, worked out once per width, so scrolling past costs nothing.
-import { clamp, lerp, smoothstep, rng, hash3, fbm } from "./util.js?v=7797ef2d";
-import { poseWraith, wraithAt } from "./wraith.js?v=7797ef2d";
+import { clamp, lerp, smoothstep, rng, hash3, fbm } from "./util.js?v=f35c7587";
+import { poseWraith, wraithAt } from "./wraith.js?v=f35c7587";
 
 const RAMP = " .:-=+*#%@";
 const shade = (v) => RAMP[clamp(Math.round(v * 9.4), 0, 9)];
@@ -13,6 +13,8 @@ const soft = (d, w = 0.12) => smoothstep(w, -w, d); // from a signed distance
 const box = (x, y, w, h) => Math.max(Math.abs(x) - w, Math.abs(y) - h);
 const ball = (x, y, r) => Math.hypot(x, y) - r;
 const pose = poseWraith({ wave: 1, gape: 0.35, eye: 1, lookX: 0, lookY: 0.2, reach: 0, face: 0, slim: 1, asym: 0.2 });
+for (const e of pose.eyes) { e.w *= 1.35; e.h *= 1.2; e.cx *= 1.2; } // a face seventeen characters wide needs large eyes
+pose.mw *= 1.2;
 
 const FINDS = {
   /** a rain cloud */

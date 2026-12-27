@@ -35,7 +35,7 @@ export function mountRealm(canvas, { theme } = {}) {
 
   async function inWorker() {
     if (navigator.vendor.startsWith("Apple") || !canvas.transferControlToOffscreen) throw new Error("not in this browser");
-    const worker = new Worker(new URL("./realm-worker.js?v=7797ef2d", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./realm-worker.js?v=f35c7587", import.meta.url), { type: "module" });
     try {
       await new Promise((ready, failed) => { worker.onmessage = ready; worker.onerror = failed; });
     } catch (e) {
@@ -81,7 +81,7 @@ export function mountRealm(canvas, { theme } = {}) {
   }
 
   async function onPage() {
-    const { mount } = await import("./scene.js?v=7797ef2d");
+    const { mount } = await import("./scene.js?v=f35c7587");
     const sky = mount(canvas, { theme: light ? "light" : "dark" });
     thread = "page";
     return (name, ...args) => sky[name](...args);
