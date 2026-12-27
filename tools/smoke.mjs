@@ -650,19 +650,21 @@ try {
     check(ratio > 0.8 && ratio < 1.25, `the body moves alike at 60 and 165 Hz (mean bend ${bend[0].toFixed(4)} and ${bend[1].toFixed(4)} rad)`);
   });
 
-  // A phone is turned, or a window made smaller: whoever is in the picture stays in it.
+  // A phone is turned, or a window made smaller: whoever is in the picture stays in it, and in one piece.
   for (const [from, to] of [[[844, 390], [390, 844]], [[1280, 800], [640, 800]]]) stepped.push(async () => {
     const seen = await play({ width: from[0], height: from[1] }, "dark", 12, async ({ sky, canvas, pass, w, h, seen, more: [w1, h1] }) => {
       const there = (w, h) => sky.debug().filter((g) => g.vis > 0.3 && g.x > 0 && g.x < w && g.y > 0 && g.y < h).length;
+      const bends = () => sky.debug().map((g) => g.bend); // of the body, from the head's axis
       pass(15, 1 / 20);
-      const before = there(w, h);
+      const before = there(w, h), bent = bends();
       canvas.style.width = w1 + "px"; canvas.style.height = h1 + "px";
       dispatchEvent(new Event("resize"));
       await new Promise((r) => setTimeout(r, 200));
-      seen.push([before, there(w1, h1)]);
+      seen.push([before, there(w1, h1), Math.max(...bends().map((b, i) => Math.abs(b - bent[i])))]);
     }, { more: to });
-    const [before, after] = [0, 1].map((i) => seen.reduce((sum, o) => sum + o[i], 0));
+    const [before, after] = [0, 1].map((i) => seen.reduce((sum, o) => sum + o[i], 0)), torn = Math.max(...seen.map((o) => o[2]));
     check(before > 15 && after >= before * 0.9, `${from.join("x")} to ${to.join("x")}: the ghosts stay in the picture (${after} of ${before})`);
+    check(torn < 0.2, `${from.join("x")} to ${to.join("x")}: and their bodies as they were (bent by ${torn.toFixed(2)} rad at most)`);
   });
 
   // The dark graveyard: the stones stand out against the sky on a phone as on a desktop, and the mist

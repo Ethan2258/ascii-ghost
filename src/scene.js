@@ -18,9 +18,9 @@
 //   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=e9e7ad9a";
-import { wraithAt, poseWraith } from "./wraith.js?v=e9e7ad9a";
-import { glyphLayer } from "./glyphs.js?v=e9e7ad9a";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=12959bea";
+import { wraithAt, poseWraith } from "./wraith.js?v=12959bea";
+import { glyphLayer } from "./glyphs.js?v=12959bea";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -166,6 +166,7 @@ export function mount(canvas, opts = {}) {
   // --------------------------------------------------------------- layout
 
   function layout(w, h, ratio) {
+    for (const g of ghosts) keepPlace(g, w, h);
     W = w; H = h; dpr = ratio; S = Math.min(W, H); upright = clamp(H / W - 1, 0, 1);
     canvas.width = Math.max(1, Math.round(W * dpr));
     canvas.height = Math.max(1, Math.round(H * dpr));
@@ -219,6 +220,17 @@ export function mount(canvas, opts = {}) {
       ghosts.push(bg);
       ghosts.push(spawnGhost("side", Math.random, "wraith"));
     }
+  }
+
+  /** The canvas is about to be w x h: a ghost stays where it is in the picture, in one piece, and so does
+   *  what it is after. One beyond an edge stays as far beyond it. */
+  function keepPlace(g, w, h) {
+    const along = (v, from, to) => (v < 0 ? v : v > from ? v + to - from : (v * to) / from);
+    const dx = along(g.x, W, w) - g.x, dy = along(g.y, H, h) - g.y;
+    g.x += dx; g.y += dy;
+    for (const p of g.spine || []) { p[0] += dx; p[1] += dy; }
+    g.cx = along(g.cx, W, w); g.cy = along(g.cy, H, h); // the grave it circles
+    g.invX = along(g.invX, W, w); g.invY = along(g.invY, H, h); // the noise it goes to see
   }
 
   /** Graves, crosses and a dead tree on a low rise, drawn once and read back per cell. */
@@ -485,7 +497,7 @@ export function mount(canvas, opts = {}) {
       cur: r(), shy: r(), rest: r(), soc: r(),
       face: (r() * 3) | 0, // terror, anger or sorrow
       loll: (r() - 0.5) * 0.5, asym: (r() - 0.5) * 1.6, // a head held crooked, uneven eyes
-      mood: "wander", moodT: 3 + r() * 6, hd2: r() * TAU, listen: 0, lsx: 0, lsy: 0, pvx: 0,
+      mood: "wander", moodT: 3 + r() * 6, hd2: r() * TAU, listen: 0, lsx: 0, lsy: 0, cx: 0, cy: 0, invX: 0, invY: 0, pvx: 0,
       // build: no two alike -- a taller or rounder hood, a fuller or leaner shroud, a ragged or clean hem
       hood: 0.02 + r() * 0.1, girth: 0.86 + r() * 0.28, tatter: 0.45 + r() * 0.55, droop: 0.45 + r() * 0.3,
       stretch: 0, flare: 0, curl: 0,
