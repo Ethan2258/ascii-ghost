@@ -17,8 +17,9 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const version = /src\/main\.js(\?v=\w+)?/.exec(await (await fetch(url)).text())?.[1] ?? "";
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failures.push(what); };
-// The parts do not depend on one another. Those that watch the clock run one after another; the scene in
-// the others is stepped by hand, comes out the same however busy the machine is, and they run side by side.
+// The parts do not depend on one another. Those that watch the clock run one after another. The others run
+// side by side: nearly all step the scene by hand, with the same random numbers every time, and so come out
+// the same however busy the machine is; the one about contrast looks at the live page, which it does not hurry.
 const timed = [], stepped = [];
 
 /** `files`: requests to hold back for `delay` ms, or to refuse when there is no delay. */
@@ -315,14 +316,14 @@ try {
   // the work, and left so much garbage that collecting it held a later switch up for 50 ms.
   timed.push(async () => {
     const { page } = await open("./", { width: 1280, height: 800 });
-    await page.waitForFunction(() => window.ghostRealm?.thread === "worker" && document.querySelector(".soil .roots"));
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker" && document.querySelector(".soil .roots").textContent);
     await browser.startTracing(page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] });
     await page.click("header button[role=switch]");
     await page.waitForTimeout(700);
     const { traceEvents } = JSON.parse((await browser.stopTracing()).toString());
-    const restyled = traceEvents.map((e) => (e.name === "UpdateLayoutTree" && e.args?.elementCount) || 0).filter(Boolean).sort((a, b) => a - b);
-    const usual = restyled[restyled.length >> 1];
-    check(restyled.length > 5 && usual < 60, `a theme switch restyles only what is above ground (${usual} in a frame, ${restyled.length} frames)`);
+    const restyled = traceEvents.map((e) => (e.name === "UpdateLayoutTree" && e.args?.elementCount) || 0).filter(Boolean);
+    const whole = restyled.filter((n) => n > 60).length; // the click itself does: the root's attribute has changed
+    check(restyled.length > 5 && whole <= 2, `a theme switch restyles only what is above ground (all of the page in ${whole} of ${restyled.length} frames)`);
     await page.close();
   });
 
@@ -549,16 +550,19 @@ try {
           for (const g of sky.debug()) {
             if (!g.eyes || g.vis < 0.7) continue;
             const [[ax, ay], [bx, by]] = g.eyes, r = Math.max(2, Math.hypot(ax - bx, ay - by) * 0.12);
-            if (Math.min(ax, bx) < 12 || Math.max(ax, bx) > 378 || ay < 30 || ay > 600) continue;
+            if (Math.min(ax, bx) < 32 || Math.max(ax, bx) > 358 || ay < 30 || ay > 600) continue;
             const eyes = [mean(ax, ay, r), mean(bx, by, r)], between = mean((ax + bx) / 2, (ay + by) / 2, r);
-            seen.push(theme === "dark" ? between - Math.max(...eyes) : Math.min(...eyes) - between);
+            const beside = [mean(ax + (ax - bx) * 0.45, ay + (ay - by) * 0.45, 2 * r), mean(bx + (bx - ax) * 0.45, by + (by - ay) * 0.45, 2 * r)]; // just past either
+            const least = (...skin) => Math.min(...skin.map((v, n) => (theme === "dark" ? v - eyes[n] : eyes[n] - v)));
+            seen.push({ two: least(between, between) >= 12, beside: least(...beside) });
           }
         }
         sky.destroy();
       }
-      return { faces: seen.length, share: seen.filter((v) => v >= 12).length / seen.length };
+      return { faces: seen.length, two: seen.filter((o) => o.two).length / seen.length, beside: seen.map((o) => o.beside).sort((a, b) => a - b)[seen.length >> 1] };
     }, theme);
-    check(clear.faces > 40 && clear.share > 0.9, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.share * 100)}% of ${clear.faces} faces)`);
+    check(clear.faces > 40 && clear.two > 0.9, `phone, ${theme}: the eyes read as two (in ${Math.round(clear.two * 100)}% of ${clear.faces} faces)`);
+    if (theme === "dark") check(clear.beside >= 15, `phone, ${theme}: and have the head around them (lighter by ${clear.beside.toFixed(0)}/255)`); // by day what is past a head is as light as an eye
     check(errors.length === 0, `phone, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
   });
@@ -571,8 +575,9 @@ try {
       const { poseWraith, wraithAt } = await import("./src/wraith.js" + window.version);
       const N = 56, x = (i) => (i - N / 2) * 0.04, y = (j) => (j - 23) * 0.04;
       let poses = 0, merged = 0, thin = 1;
-      for (const face of [0, 1, 2]) for (const slim of [0.75, 0.88, 1, 1.25]) for (const lookX of [-0.9, 0, 0.9]) for (const lookY of [-0.6, 0.6]) for (const gape of [0, 0.4, 1.3]) for (const asym of [-0.8, 0.8]) for (const stretch of [-0.35, 0, 0.45]) {
-        const pose = poseWraith({ wave: 1, gape, eye: 1, lookX, lookY, reach: 0, face, slim, asym, stretch });
+      // and with the larger features of the README recording, where nobody turns far aside or screams
+      for (const [bold, aside, mouths] of [[1, 0.9, [0, 0.4, 1.3]], [1.25, 0.4, [0, 0.4]]]) for (const face of [0, 1, 2]) for (const slim of [0.75, 0.88, 1, 1.25]) for (const lookX of [-aside, 0, aside]) for (const lookY of [-0.6, 0.6]) for (const gape of mouths) for (const asym of [-0.8, 0.8]) for (const stretch of [-0.35, 0, 0.45]) {
+        const pose = poseWraith({ wave: 1, gape, eye: 1, lookX, lookY, reach: 0, face, slim, asym, stretch, bold });
         const cut = new Uint8Array(N * N);
         for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
           wraithAt(pose, x(i), y(j));
@@ -597,11 +602,13 @@ try {
   });
 
   // What only a run of the scene shows, stepped by hand with the same random numbers every time.
-  const play = async (viewport, theme, runs, body, more = null) => {
+  const play = async (viewport, theme, runs, body, { more = null, module = null, words = false } = {}) => {
     const { page, errors } = await open("./?record=1,1,1,1", viewport);
     await page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
-    const result = await page.evaluate(async ({ w, h, theme, runs, body, more }) => {
+    const result = await page.evaluate(async ({ w, h, theme, runs, body, more, module, words }) => {
       window.requestAnimationFrame = () => 0;
+      if (module) Object.assign(window, await import(`./src/${module}${window.version}`)); // what it exports, at hand
+      if (words) delete document.documentElement.dataset.record; // the page's own text, not there while recording
       const { mount } = await import("./src/scene.js" + window.version);
       const look = (0, eval)(`(${body})`), seen = [];
       for (let run = 1; run <= runs; run++) {
@@ -620,7 +627,7 @@ try {
         sky.destroy(); canvas.remove();
       }
       return seen;
-    }, { w: viewport.width, h: viewport.height, theme, runs, body: String(body), more });
+    }, { w: viewport.width, h: viewport.height, theme, runs, body: String(body), more, module, words });
     check(errors.length === 0, `${viewport.width}px, ${theme}: no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
     await page.close();
     return result;
@@ -636,7 +643,7 @@ try {
           pass(0.25, 1 / more);
           for (const g of sky.debug()) if (Number.isFinite(g.bend)) seen.push(Math.abs(g.bend));
         }
-      }, hz);
+      }, { more: hz });
       return seen.reduce((a, b) => a + b, 0) / seen.length;
     }));
     const ratio = bend[0] / bend[1];
@@ -644,18 +651,28 @@ try {
   });
 
   // The dark graveyard: the stones stand out against the sky on a phone as on a desktop, and the mist
-  // lies behind the crest, not as a grey slab over the earth.
+  // ends at the crest, not as a grey slab over the earth. A stone is a dark stretch between the two trees,
+  // wider than a picket of the fence, held against the lighter part of what is round it.
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) stepped.push(async () => {
     const seen = await play(viewport, "dark", 4, ({ sky, light, w, h, seen }) => {
       const S = Math.min(w, h), crest = h * (h > w ? 0.92 : 0.9), row = (y0, y1) => light(0, Math.round(y0), w, Math.round(y1 - y0)).sort((a, b) => a - b);
       for (let i = 0; i < 6; i++) {
         sky.simulate(3, 1 / 30);
         const air = row(crest - S * 0.1, crest - S * 0.05), earth = row(crest + S * 0.035, crest + S * 0.06), half = (a) => a[a.length >> 1];
-        seen.push({ step: half(air) - air[Math.floor(air.length * 0.02)], slab: half(earth) / half(air) });
+        const deep = Math.round(S * 0.025), at = light(0, Math.round(crest - S * 0.055), w, deep), near = Math.round(S * 0.12);
+        const across = Array.from({ length: w }, (_, x) => { let sum = 0; for (let y = 0; y < deep; y++) sum += at[y * w + x]; return sum / deep; });
+        const sky_ = across.map((_, x) => { const a = across.slice(Math.max(0, x - near), x + near).sort((p, q) => p - q); return a[Math.floor(a.length * 0.75)]; });
+        const stones = [];
+        for (let x = Math.round(w * 0.1), from = -1; x <= w * 0.84; x++) {
+          const dark = x + 1 <= w * 0.84 && sky_[x] - across[x] > 6;
+          if (dark && from < 0) from = x;
+          if (!dark && from >= 0) { if (x - from >= S * 0.02) stones.push(sky_[(from + x) >> 1] - half(across.slice(from, x).sort((p, q) => p - q))); from = -1; }
+        }
+        seen.push({ stones: stones.length, step: stones.length ? half(stones.sort((p, q) => p - q)) : 0, slab: half(earth) / half(air) });
       }
     });
-    const step = middle(seen.map((o) => o.step)), slab = Math.max(...seen.map((o) => o.slab));
-    check(step >= 22, `${viewport.width}px, dark: the graves stand out against the sky (by ${step.toFixed(1)}/255)`);
+    const step = middle(seen.map((o) => o.step)), stones = middle(seen.map((o) => o.stones)), slab = Math.max(...seen.map((o) => o.slab));
+    check(stones >= 2 && step >= 15, `${viewport.width}px, dark: the graves stand out against the sky (${stones} stones, by ${step.toFixed(1)}/255)`);
     check(slab <= 0.45, `${viewport.width}px, dark: the earth stays darker than the sky (at most ${Math.round(slab * 100)}% of it)`);
   });
 
@@ -671,6 +688,7 @@ try {
         const ghosts = sky.debug(), fading = [];
         for (const g of ghosts) {
           if (!g.eyes) continue;
+          if (g.vis <= 0.01) seen.push({ gone: true });
           const [[ax, ay], [bx, by]] = g.eyes, x = (ax + bx) / 2, y = (ay + by) / 2;
           seen.push({ tilt: Math.abs(Math.atan2(by - ay, bx - ax)) });
           if (g.vis > 0.08 && g.vis < 0.45 && Math.min(ax, bx) > 150 && Math.max(ax, bx) < w - 150 && ay > 10 && ay < h - 100 && !ghosts.some((o) => o !== g && Math.hypot(o.x - g.x, o.y - g.y) < 200)) fading.push([[ax, ay, 3], [bx, by, 3], ...[-120, -95, 95, 120].map((d) => [x + d, y, 4])]);
@@ -685,9 +703,10 @@ try {
         const off = places.map(([q, v]) => (v - half(usual.map((at) => mean(at, ...q)))) * more), beside = off.slice(2).sort((x, y) => x - y);
         seen.push({ mark: Math.max(off[0], off[1]) - (beside[1] + beside[2]) / 2 });
       }
-    }, theme === "dark" ? -1 : 1);
+    }, { more: theme === "dark" ? -1 : 1 });
     const marks = seen.filter((o) => "mark" in o).map((o) => o.mark), tilt = Math.max(...seen.map((o) => o.tilt ?? 0));
     check(marks.length > 40 && Math.max(...marks) < 8, `${theme}: a fading ghost leaves no smudge for eyes (at most ${Math.max(...marks).toFixed(1)}/255, ${marks.length} looked at)`);
+    check(!seen.some((o) => o.gone), `${theme}: debug() tells of no eyes where there is nobody to see`);
     check(tilt < 0.36, `${theme}: no head is tilted past what the body follows (at most ${tilt.toFixed(2)} rad)`);
   });
 
@@ -707,6 +726,22 @@ try {
       }
     });
     check(seen.length > 40 && Math.min(...seen) > 125, `each arrives in a place of its own (${seen.length} came, the nearest ${Math.round(Math.min(...seen))} px from another)`);
+  });
+
+  // The first ones are there before anything has moved: they too start clear of the words. (The text the
+  // page has is the text they keep clear of; 22 px is the least a head measures, and the body hangs below.)
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) stepped.push(async () => {
+    const seen = await play(viewport, "dark", 40, ({ sky, w, seen }) => {
+      const range = document.createRange(), words = [...document.querySelectorAll("[data-sky-avoid]")].map((el) => {
+        range.selectNodeContents(el);
+        const lines = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+        return [Math.min(...lines.map((r) => r.left)), Math.min(...lines.map((r) => r.top)), Math.max(...lines.map((r) => r.right)), Math.max(...lines.map((r) => r.bottom))];
+      });
+      const there = sky.debug().filter((g) => g.x > 0 && g.x < w);
+      seen.push({ there: there.length, over: there.filter((g) => words.some(([l, t, r, b]) => g.x > l - 22 && g.x < r + 22 && g.y > t - 66 && g.y < b + 22)).length });
+    }, { words: true });
+    const over = seen.filter((o) => o.over).length;
+    check(middle(seen.map((o) => o.there)) >= 3 && over === 0, `${viewport.width}px: the first ghosts start clear of the words (${over} of ${seen.length} times not)`);
   });
 
   // Nothing hangs in the air round the branches: the kept picture has no dots and colons above ground.
@@ -775,22 +810,80 @@ try {
     await page.close();
   });
 
-  // The first line counts the ghosts there are, not those there were: never wrong for more than 2.2 s.
+  // The first line counts the ghosts there are, not those there were. They may come and go faster than it
+  // is said: what counts is how long ago the number that stands there was last the right one.
   timed.push(async () => {
     const { page } = await open("./", { width: 1280, height: 800 });
     await page.waitForFunction(() => window.ghostRealm?.thread === "worker");
-    const longest = await page.evaluate(async () => {
-      const { tell } = await import("./src/tell.js" + window.version), t0 = performance.now();
-      let since = 0, longest = 0;
+    const latest = await page.evaluate(async () => {
+      const { tell } = await import("./src/tell.js" + window.version), t0 = performance.now(), right = {};
+      let latest = 0;
       while (performance.now() - t0 < 9000) {
         const { count } = tell(await window.ghostRealm.debug(), innerWidth, innerHeight), now = performance.now();
-        if (count === document.querySelector(".many").textContent) since = 0;
-        else longest = Math.max(longest, now - (since ||= now));
+        right[count] = now;
+        latest = Math.max(latest, now - (right[document.querySelector(".many").textContent] ?? t0));
         await new Promise((r) => setTimeout(r, 50));
       }
-      return longest;
+      return latest;
     });
-    check(longest < 2200, `the first line keeps count (wrong for ${Math.round(longest)} ms at the longest)`);
+    check(latest < 3000, `the first line keeps count (at most ${Math.round(latest)} ms late)`);
+    await page.close();
+  });
+
+  // The two lines over many minutes, with a click on a ghost now and then: whatever they say stays long
+  // enough to be read, unless something about the visitor comes up; they never contradict each other; and
+  // the count is never far behind.
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) stepped.push(async () => {
+    const seen = await play(viewport, "dark", 12, ({ sky, pass, w, h, seen, more }) => {
+      const say = window.teller(), right = {}, stands = [], deed = (doing) => (/飘。|飘各的/.test(doing) ? "drift" : doing.replace(/^(有.只|都|它)/, ""));
+      const number = (words) => { const m = /有(.)只/.exec(words); return m ? "零一两三四五六七八九十".indexOf(m[1]) : 0; };
+      const at = (type, x, y) => document.body.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true }));
+      let shown = null, late = 0, odds = 0, tapped = 5;
+      for (let t = 0; t < 60; t += 0.1) {
+        pass(0.1, 1 / 30);
+        const ghosts = sky.debug();
+        if (t > tapped + 0.05 && t < tapped + 0.15) at("pointermove", -1e5, -1e5); // the finger is gone again
+        const target = t > tapped + 9 && ghosts.find((g) => g.vis > 0.6 && !g.scared && g.x > 20 && g.x < w - 20 && g.y > 20 && g.y < h - 60);
+        if (target) { at("pointerdown", target.x + 6, target.y + 4); tapped = t; }
+        right[window.tell(ghosts, w, h, "").count] = t;
+        const now = (Math.round(t * 10) % 3 === 0 || Math.abs(t - tapped - 0.1) < 0.05) && say(ghosts, w, h, t * 1000 + 1);
+        if (now) { if (!shown || deed(now.doing) !== deed(shown.doing)) stands.push([t, now.doing]); shown = now; }
+        if (!shown) continue;
+        late = Math.max(late, t - (right[shown.count] ?? 0));
+        const n = number(shown.count), k = number(shown.doing), who = shown.doing[0];
+        if (!/吓跑/.test(shown.doing) && (n === 0) !== /等一会儿/.test(shown.doing) || k > n && !/吓跑/.test(shown.doing) || who === "它" && n !== 1 || (who === "都" || who === "各") && n === 1 && !/吓跑/.test(shown.doing)) odds++;
+      }
+      const cut = stands.slice(1).map(([t, next], i) => ({ for: t - stands[i][0], what: stands[i][1], next })).filter((o) => o.for < 1.95 && !/吓跑|在看你|朝你|回头看你/.test(o.next));
+      seen.push({ told: stands.length, frights: stands.filter(([, what]) => /吓跑/.test(what)).length, cut, odds, late });
+    }, { module: "tell.js" });
+    const all = (key) => seen.reduce((sum, o) => sum + o[key], 0), cut = seen.flatMap((o) => o.cut), late = Math.max(...seen.map((o) => o.late));
+    check(all("told") > 60 && all("frights") > 10 && !cut.length, `${viewport.width}px: every line stays long enough to be read (${cut.length} of ${all("told")} do not, ${all("frights")} about a fright${cut.length ? `; ${cut[0].what} ${cut[0].for.toFixed(1)} s` : ""})`);
+    check(all("odds") === 0, `${viewport.width}px: the two lines never contradict each other (${all("odds")} times)`);
+    check(late < 2.7, `${viewport.width}px: the count is never far behind (at most ${late.toFixed(1)} s)`);
+  });
+
+  // Words that turn out to be the right ones after all, while they fade out: they stay. (The scene is a
+  // stand-in: a ghost is scared again just as the line about the last fright makes way. The clock runs fast.)
+  timed.push(async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.addInitScript(() => { const now = performance.now.bind(performance); performance.now = () => now() * 6; });
+    await page.route("**/src/realm.js*", (route) => route.fulfill({ contentType: "text/javascript", body: `
+      let calm = 0;
+      const ghost = (scared) => ({ k: "wraith", mood: "wander", vis: 1, x: 100, y: 100, scared });
+      window.said = [];
+      new MutationObserver(() => window.said.push(document.querySelector(".doing").textContent)).observe(document.querySelector(".doing"), { childList: true, characterData: true, subtree: true });
+      export const mountRealm = () => ({ thread: "stand-in", setTheme: async () => {}, measure: async () => {}, stats: async () => ({}), debug: async () => {
+        const scared = window.said.length === 0 || calm === 2;
+        if (!scared && performance.now() - window.since > 4300 && !calm) { calm = 1; dispatchEvent(new Event("pointerdown")); return [ghost(false), ghost(false)]; }
+        if (calm === 1) { calm = 2; return [ghost(true), ghost(false)]; }
+        window.since ??= performance.now();
+        return [ghost(scared), ghost(false)];
+      } });` }));
+    await page.goto(url);
+    await page.waitForFunction(() => window.said?.length > 1, null, { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const said = await page.evaluate(() => window.said);
+    check(said.length > 1 && said.at(-1) === "有一只被你吓跑了。", `what is said last is what stays (${said.join(" ")})`);
     await page.close();
   });
 
@@ -808,6 +901,31 @@ try {
     });
     const seam = step.pop(), near = Math.max(...step.slice(0, 5), ...step.slice(-5));
     check(seam < near * 1.5, `record: no jump where the loop closes (${seam.toFixed(2)} from the last frame to the first, at most ${near.toFixed(2)} in the frames around)`);
+    await page.close();
+  });
+
+  // In the README the picture is shown at two thirds of its size: the bare trees have to survive that. How
+  // much their branches differ from the sky between them, where the taller one stands and nothing drifts.
+  for (const theme of ["dark", "light"]) stepped.push(async () => {
+    const { page } = await open(`./?record=1320,450,240,24&theme=${theme}&embed`, { width: 1320, height: 450 });
+    await page.waitForFunction(() => window.__sky && document.fonts.status === "loaded");
+    const seen = await page.evaluate(async () => {
+      const ctx = new OffscreenCanvas(858, 292).getContext("2d", { willReadFrequently: true }), out = [];
+      ctx.imageSmoothingQuality = "high";
+      for (const i of [0, 60, 120, 180]) {
+        ctx.drawImage(await createImageBitmap(await (await fetch(window.__sky.frame(i))).blob()), 0, 0, 858, 292);
+        const w = 90, h = 130, d = ctx.getImageData(700, 30, w, h).data, v = Array.from({ length: w * h }, (_, k) => 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]);
+        let sum = 0, n = 0;
+        for (let y = 6; y < h - 6; y += 2) for (let x = 6; x < w - 6; x += 2) { // each spot against the middle of what is round it
+          const near = [];
+          for (let b = -6; b <= 6; b += 2) for (let a = -6; a <= 6; a += 2) near.push(v[(y + b) * w + x + a]);
+          sum += (v[y * w + x] - near.sort((p, q) => p - q)[near.length >> 1]) ** 2; n++;
+        }
+        out.push(Math.sqrt(sum / n));
+      }
+      return out;
+    });
+    check(middle(seen) >= (theme === "dark" ? 3.6 : 35), `record, ${theme}: the tree can be seen at the size of a README (${middle(seen).toFixed(1)}/255 off the sky)`);
     await page.close();
   });
 
@@ -872,8 +990,8 @@ try {
   stepped.push(async () => {
     const { page } = await open("./", { width: 430, height: 844 });
     const broken = [];
-    for (const width of [430, 390, 375, 360, 320]) {
-      await page.setViewportSize({ width, height: 800 });
+    for (const [width, height] of [[430, 800], [390, 800], [375, 800], [360, 800], [320, 800], [375, 550], [320, 480]]) {
+      await page.setViewportSize({ width, height });
       broken.push(...await page.evaluate(async (width) => {
         const { tell } = await import(`./src/tell.js${window.version}`), told = document.querySelector(".doing"), line = told.cloneNode();
         const at = { vis: 1, x: 10, y: 10 }, moods = ["linger", "approach", "retreat", "investigate", "wail", "emerge", "materialize", "circle", "follow", "sink", "hover", "wander"];
@@ -883,7 +1001,7 @@ try {
         const one = line.getBoundingClientRect().height;
         const wrapped = texts.filter((text) => { line.textContent = text; return line.getBoundingClientRect().height > one * 1.2; });
         line.remove();
-        return [...new Set(texts)].length < 12 ? ["too few to tell"] : wrapped.map((text) => `${width}px ${text}`);
+        return [...new Set(texts)].length < 12 ? ["too few to tell"] : wrapped.map((text) => `${width}x${innerHeight} ${text}`);
       }, width));
     }
     check(!broken.length, `phone: whatever they do is told in one line${broken.length ? ": not " + broken.join(" ") : ""}`);
