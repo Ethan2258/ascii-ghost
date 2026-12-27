@@ -310,6 +310,22 @@ try {
     await page.close();
   });
 
+  // The page's colours blend along with the scene, so in every frame of a theme switch each element that
+  // inherits them is styled anew. Nothing changes in the ground: restyling it as well was four fifths of
+  // the work, and left so much garbage that collecting it held a later switch up for 50 ms.
+  timed.push(async () => {
+    const { page } = await open("./", { width: 1280, height: 800 });
+    await page.waitForFunction(() => window.ghostRealm?.thread === "worker" && document.querySelector(".soil .roots"));
+    await browser.startTracing(page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] });
+    await page.click("header button[role=switch]");
+    await page.waitForTimeout(700);
+    const { traceEvents } = JSON.parse((await browser.stopTracing()).toString());
+    const restyled = traceEvents.map((e) => (e.name === "UpdateLayoutTree" && e.args?.elementCount) || 0).filter(Boolean).sort((a, b) => a - b);
+    const usual = restyled[restyled.length >> 1];
+    check(restyled.length > 5 && usual < 60, `a theme switch restyles only what is above ground (${usual} in a frame, ${restyled.length} frames)`);
+    await page.close();
+  });
+
   // With a GPU the glyphs are drawn by WebGL in one call; without one, by fillText. Same picture.
   stepped.push(async () => {
     const { page, errors } = await open("./?record=1,1,1,1", { width: 900, height: 600 }, 1.25);
