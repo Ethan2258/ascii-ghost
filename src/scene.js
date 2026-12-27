@@ -18,9 +18,9 @@
 //   mount(canvas, { record: { width, height, frames, fps, scale } })   deterministic seamless loop,
 //                                                                 drive it with frame(i)
 
-import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=53b259f8";
-import { wraithAt, poseWraith } from "./wraith.js?v=53b259f8";
-import { glyphLayer } from "./glyphs.js?v=53b259f8";
+import { TAU, clamp, lerp, smoothstep, mixRgb, rgba, rng, hash3, valueNoise, fbm, lineGlyph } from "./util.js?v=a7b51577";
+import { wraithAt, poseWraith } from "./wraith.js?v=a7b51577";
+import { glyphLayer } from "./glyphs.js?v=a7b51577";
 
 const CHARS = " .:-=+*#%@~"; // 1..9 is the density ramp, 10 is fog
 const GL = 32, FL = 16, SPINE = 12; // ghost / fog colour levels, shroud links
@@ -57,7 +57,7 @@ const THEMES = {
 THEMES.dark.embed = {
   ...THEMES.dark, key: "dark-embed", page: [13, 17, 23], skyTop: null, edge: [13, 17, 23, 1], sky: [44, 55, 68],
   mist: [78, 94, 108, 0.42], ground: [3, 5, 8], groundEdge: [70, 83, 98], socket: [8, 11, 16], hollow: 0.94,
-  glow: [150, 168, 184], glowA: 0.52,
+  rim: 0.75, glow: [150, 168, 184], glowA: 0.52,
 };
 // The README on GitHub's white: no grey panel (it read as a smudge), just the ghosts as dark
 // smoke on white with the page showing through their faces, faint mist low down, and the graves
@@ -245,10 +245,11 @@ export function mount(canvas, opts = {}) {
     const limb = (x, y, angle, length, width, depth) => {
       const trunk = depth === 3, n = Math.max(6, Math.round(length / (S * 0.011))), thin = depth ? 0.62 : 0.94, left = [], right = [];
       const bend = ((r() - 0.5) * (trunk ? 0.4 : 1)) / n, lift = (trunk ? 1.1 : 0.9) / n, wild = trunk ? 0.05 : 0.12;
+      const fine = embed ? S * 0.004 : 0; // seen small, anything thinner would vanish
       let side = r() < 0.5 ? -1 : 1, next = (trunk ? 0.42 : 0.24) + r() * 0.12, sway = 0, w = 0;
       for (let k = 0; k <= n; k++) {
         const u = k / n;
-        w = width * (1 - thin * u) * (trunk ? 1 + 0.6 * (1 - smoothstep(0, 0.2, u)) : 1); // the trunk spreads at its foot
+        w = Math.max(width * (1 - thin * u) * (trunk ? 1 + 0.6 * (1 - smoothstep(0, 0.2, u)) : 1), depth ? fine : fine * (1 - u)); // the trunk spreads at its foot
         const ax = (-Math.sin(angle) * w) / 2, ay = (Math.cos(angle) * w) / 2;
         left.push([x + ax, y + ay]); right.push([x - ax, y - ay]);
         if (k === n) break;
@@ -293,10 +294,10 @@ export function mount(canvas, opts = {}) {
       g.restore();
       x += u * (1.3 + r() * 2.4);
     }
-    const tx = W * (H > W || embed ? 0.86 : 0.9), big = embed ? 1.3 : 1; // the README is seen small: a larger tree
-    tree(g, tx, hill(tx) + S * 0.012, -0.16, S * 0.6 * big, S * 0.038 * big, r);
+    const tx = W * (H > W || embed ? 0.86 : 0.9), big = embed ? 1.3 : 1, stout = embed ? 1.82 : 1; // the README is seen small: larger trees, stouter still
+    tree(g, tx, hill(tx) + S * 0.012, -0.16, S * 0.6 * big, S * 0.038 * stout, r);
     const t2 = W * 0.06; // a smaller, bent tree on the other side
-    if (opts.leftTree !== false) tree(g, t2, hill(t2) + S * 0.01, 0.3, S * 0.37 * big, S * 0.025 * big, r);
+    if (opts.leftTree !== false) tree(g, t2, hill(t2) + S * 0.01, 0.3, S * 0.37 * big, S * 0.025 * stout, r);
     // a broken iron fence along part of the crest: leaning pickets and a sagging rail
     const f0 = W * 0.34, f1 = W * 0.62, step = S * 0.022;
     g.lineWidth = Math.max(1.5, cw * 0.35);
@@ -517,7 +518,7 @@ export function mount(canvas, opts = {}) {
       y = H * 0.3 + H * 0.07 * Math.sin(2 * w * t + g.ph2);
       vx = W * 0.09 * w * Math.cos(w * t + g.ph); vy = H * 0.07 * 2 * w * Math.cos(2 * w * t + g.ph2);
     } else if (g.kind === "wraith") { // a wide, slow figure eight right of centre, clear of the others
-      x = W * (embed ? 0.65 : 0.68) + W * (embed ? 0.095 : 0.13) * Math.sin(w * t + g.ph); // in the README it passes behind the tree
+      x = W * (embed ? 0.65 : 0.68) + W * (embed ? 0.095 : 0.13) * Math.sin(w * t + g.ph); // in the README as far as the tree
       y = H * 0.3 + H * 0.08 * Math.sin(2 * w * t + g.ph2);
       vx = W * 0.2 * w * Math.cos(w * t + g.ph); vy = H * 0.08 * 2 * w * Math.cos(2 * w * t + g.ph2);
     } else { // far back on the left, barely moving
@@ -944,7 +945,7 @@ export function mount(canvas, opts = {}) {
       wave: g.wave, gape: g.gape, reach: g.reach,
       eye: Math.max(0.08, 1 - g.blink), lookX: g.lookX, lookY: g.lookY,
       face: K.face ? g.face : false, slim: K.slim * (g.girth || 1) * (1 - 0.1 * Math.max(0, g.stretch || 0)), asym: g.asym,
-      hood: g.hood ?? 0.06, stretch: g.stretch || 0,
+      hood: g.hood ?? 0.06, stretch: g.stretch || 0, bold: embed ? 1.25 : 1,
     });
     // the head leans with the shoulders (worked out in updateSpine)
     const tilt = g.tilt || 0, ct = Math.cos(tilt), st = Math.sin(tilt);

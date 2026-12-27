@@ -1,7 +1,7 @@
 // A ghost's head and face, as a density field: shape space is in head radii, origin at the
 // centre of the head, y down. 1 is solid, 0 empty. The head is a hooded wisp of smoke, narrower
 // at the crown, flowing seamlessly into the shroud spine. The face is cut out as deep hollows.
-import { clamp, smoothstep } from "./util.js?v=53b259f8";
+import { clamp, smoothstep } from "./util.js?v=a7b51577";
 
 // [eye angle, eye y, eye half-width, eye half-height, eye slant, mouth y, mouth half-width, mouth half-height]
 // The face lies on the round front of the head: an eye sits at an angle (radians) to either side of the
@@ -15,7 +15,7 @@ const FACES = [
 const ROUND = 0.6, TURN = 0.36; // the radius the face lies on, and how far the head turns to look aside (radians)
 
 /** Work out once what a pose needs for every point: { wave, gape, eye, lookX, lookY, reach, face
- *  (false, or 0..2), slim, asym, hood, stretch }. `radius` bounds everything wraithAt can draw. */
+ *  (false, or 0..2), slim, asym, hood, stretch, bold (larger eyes and mouth, for a face seen small) }. `radius` bounds everything wraithAt can draw. */
 export function poseWraith(p) {
   const hood = p.hood ?? 0.06, st = p.stretch || 0; // st > 0 draws the head out tall, < 0 squashes it
   p.hood = hood;
@@ -34,17 +34,17 @@ export function poseWraith(p) {
     p.radius = Math.max(p.radius, 2.4 + 0.6 * p.slim);
   }
   if (p.face === false) return p;
-  const F = FACES[p.face | 0], A = p.asym || 0;
-  const turn = p.lookX * TURN, across = ROUND * p.slim, nod = p.lookY * 0.07; // a narrow head has a narrow face
+  const F = FACES[p.face | 0], A = p.asym || 0, bold = p.bold || 1;
+  const turn = p.lookX * TURN, across = ROUND * p.slim * (1 + 0.15 * (bold - 1)), nod = p.lookY * 0.07; // a narrow head has a narrow face
   p.eyes = [-1, 1].map((s) => {
-    const big = 1 + 0.14 * A * s, a = s * F[4], at = s * F[0] + turn;
+    const big = bold * (1 + 0.14 * A * s), a = s * F[4], at = s * F[0] + turn;
     return {
       s, cx: across * Math.sin(at), cy: F[1] + nod + 0.015 * A * s, ca: Math.cos(a), sa: Math.sin(a),
       w: F[2] * big * p.slim * Math.cos(at), h: F[3] * big * p.eye * (1 + 0.3 * Math.max(0, st)) + 0.035, // eyes go long in a wail
       len: 0.32 + 0.14 * A * s,
     };
   });
-  p.mw = F[6] * p.slim * Math.cos(turn) * (1 + 0.34 * p.gape); p.mh = F[7] * (1 + 0.6 * p.gape);
+  p.mw = F[6] * bold * p.slim * Math.cos(turn) * (1 + 0.34 * p.gape); p.mh = F[7] * (1 + 0.6 * p.gape);
   p.mx = across * Math.sin(turn); p.my = F[5] + nod + 0.55 * (p.mh - F[7]); // the jaw drops: it opens downward
   return p;
 }

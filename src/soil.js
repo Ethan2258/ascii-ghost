@@ -1,7 +1,7 @@
 // Under the graves: earth, roots and what is buried there, all in the realm's own characters.
 // Plain text in a few <pre>s, worked out once per width, so scrolling past costs nothing.
-import { clamp, lerp, smoothstep, rng, hash3, fbm } from "./util.js?v=53b259f8";
-import { poseWraith, wraithAt } from "./wraith.js?v=53b259f8";
+import { clamp, lerp, smoothstep, rng, hash3, fbm } from "./util.js?v=a7b51577";
+import { poseWraith, wraithAt } from "./wraith.js?v=a7b51577";
 
 const RAMP = " .:-=+*#%@";
 const shade = (v) => RAMP[clamp(Math.round(v * 9.4), 0, 9)];
