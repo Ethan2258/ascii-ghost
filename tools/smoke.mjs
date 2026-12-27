@@ -868,6 +868,28 @@ try {
     await page.close();
   });
 
+  // Whatever they do is told in one line: a second one would push the words below it down, and up again.
+  stepped.push(async () => {
+    const { page } = await open("./", { width: 430, height: 844 });
+    const broken = [];
+    for (const width of [430, 390, 375, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      broken.push(...await page.evaluate(async (width) => {
+        const { tell } = await import(`./src/tell.js${window.version}`), told = document.querySelector(".doing"), line = told.cloneNode();
+        const at = { vis: 1, x: 10, y: 10 }, moods = ["linger", "approach", "retreat", "investigate", "wail", "emerge", "materialize", "circle", "follow", "sink", "hover", "wander"];
+        const texts = [...moods.map((mood) => tell([{ ...at, mood }, at], 100, 100, "").doing), tell([{ ...at, k: "passer" }, at], 100, 100, "").doing, tell([{ ...at, scared: true }, at], 100, 100, "").doing];
+        told.after(line);
+        line.textContent = "它";
+        const one = line.getBoundingClientRect().height;
+        const wrapped = texts.filter((text) => { line.textContent = text; return line.getBoundingClientRect().height > one * 1.2; });
+        line.remove();
+        return [...new Set(texts)].length < 12 ? ["too few to tell"] : wrapped.map((text) => `${width}px ${text}`);
+      }, width));
+    }
+    check(!broken.length, `phone: whatever they do is told in one line${broken.length ? ": not " + broken.join(" ") : ""}`);
+    await page.close();
+  });
+
   for (const part of timed) await part();
   await Promise.all(Array.from({ length: Math.min(6, availableParallelism()) }, async () => { while (stepped.length) await stepped.shift()(); }));
 } finally {
