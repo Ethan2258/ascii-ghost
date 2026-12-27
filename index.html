@@ -7,7 +7,13 @@
 <link rel="icon" href="./favicon.svg?v=ghost2" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/zhuque-page.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="./src/realm.js?v=e87db7be">
+<link rel="modulepreload" href="./src/realm.js?v=7797ef2d">
+<link rel="modulepreload" href="./src/tell.js?v=7797ef2d">
+<script>
+  // What the worker would ask for one after another is on its way at once. (Not as preloads: browsers
+  // complain about one that the page itself does not use.)
+  ["./src/realm-worker.js?v=7797ef2d", "./src/scene.js?v=7797ef2d", "./src/util.js?v=7797ef2d", "./src/wraith.js?v=7797ef2d", "./src/glyphs.js?v=7797ef2d"].forEach(function (f) { fetch(f).catch(function () {}); });
+</script>
 <script>
   try {
     var stored = localStorage.getItem("theme");
@@ -38,7 +44,7 @@
     --side: max(20px, 5.6vw);
     color-scheme: dark;
   }
-  :root[data-theme="light"] { --sky: #c3cac7; --ink: #101413; --fire: #1f4d3f; color-scheme: light; }
+  :root[data-theme="light"] { --sky: #c3cac7; --ink: #0a0d0c; --fire: #1f4d3f; color-scheme: light; }
 
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; scrollbar-width: none; }
@@ -67,16 +73,14 @@
      no more: they are redrawn on every frame while the light changes */
   .realm header, .now { text-shadow: 0 0 3px var(--sky), 0 0 14px var(--sky); }
   .realm header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: baseline; padding: 26px var(--side); font-size: 19px; }
-  .realm header :is(a, button) { position: relative; padding: 8px 0; }
-  /* the sky is darkest up here: by day a patch of paler sky behind each word */
-  .realm header :is(a, button)::before { content: ""; position: absolute; z-index: -1; inset: -60px -150px; background: radial-gradient(closest-side, var(--sky), color-mix(in srgb, var(--sky) 62%, transparent) 30%, color-mix(in srgb, var(--sky) 18%, transparent) 65%, transparent); opacity: .34; pointer-events: none; }
+  .realm header :is(a, button) { padding: 8px 0; }
   .realm header :is(a, button):hover { color: var(--fire); }
   :root[data-theme="dark"] .day, :root[data-theme="light"] .night { display: none; }
 
   .now { position: relative; z-index: 1; width: fit-content; max-width: 100%; padding: clamp(102px, 14vh, 150px) var(--side) 0; }
   .count { font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; }
   .doing { display: block; min-height: 1.5em; }
-  .how { margin-top: 1em; font-size: clamp(17px, 1.35vw, 20px); line-height: 1.8; opacity: .82; }
+  .how { margin-top: 1em; font-size: clamp(17px, 1.35vw, 20px); line-height: 1.8; opacity: .92; }
   .touch { display: none; }
   @media (hover: none), (pointer: coarse) { .touch { display: inline; } .mouse { display: none; } }
 
@@ -86,7 +90,7 @@
   /* ── below ─────────────────────────────────────────────────────────────── */
   .soil { scroll-margin-top: -2px; /* wholly past the scene, so that it rests */ position: relative; padding: clamp(64px, 7vw, 104px) var(--side) 0; color: var(--bone); background: linear-gradient(#050707, #0a0e0d 30%, #0a0e0d 70%, #030404); }
   .dirt, .roots { position: absolute; inset: 0; overflow: hidden; font: 400 12px/14px var(--mono); white-space: pre; color: #a9b3af; opacity: .27; pointer-events: none; user-select: none; contain: strict; }
-  .roots { top: -56px; opacity: .55; mask-image: linear-gradient(transparent, #000 110px); }
+  .roots { opacity: .55; mask-image: linear-gradient(transparent, #000 40px); }
   .who, .layer, .deep { position: relative; }
   .who { width: fit-content; max-width: 40em; }
   .who h2 { margin-bottom: .3em; font-size: clamp(27px, 2.95vw, 46px); line-height: 1.5; color: #e4eae7; }
@@ -115,6 +119,7 @@
     .same-month span { display: inline; }
   }
   @media (max-width: 640px) {
+    .soil { padding-top: 128px; } /* room for the roots, over the words here */
     .layer { margin-top: calc(var(--days) * 2px + 36px); padding-top: 48px; grid-template-columns: 1fr; gap: 52px; }
   }
   @media (max-height: 560px) { .down { bottom: 7px; padding: 0; font-size: 15px; } .now { padding-top: 76px; } .count { font-size: 26px; } .how { margin-top: .4em; font-size: 16px; } }
@@ -253,4 +258,4 @@
 </section>
 
 <!-- ?v=: Cloudflare keeps scripts for hours whatever the server says; node tools/version.mjs renews it -->
-<script type="module" src="./src/main.js?v=e87db7be"></script>
+<script type="module" src="./src/main.js?v=7797ef2d"></script>

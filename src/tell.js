@@ -21,15 +21,16 @@ const DEEDS = [
 const ABOUT_YOU = 3;
 
 /** Tell about the ghosts on a canvas of width x height CSS pixels. `last` is the deed told before:
- *  another one is preferred, unless it concerns the visitor. Returns { deed, urgent, count, doing }. */
-export function tell(ghosts, width, height, last) {
+ *  another one is preferred, unless it concerns the visitor; or, with `keep`, the same one as long as it
+ *  goes on. Returns { deed, urgent, count, doing }. */
+export function tell(ghosts, width, height, last, keep = false) {
   const here = ghosts.filter((g) => g.vis > 0.3 && g.x > 0 && g.x < width && g.y > 0 && g.y < height), n = here.length;
   const count = n ? `现在有${some(n)}在。` : "现在一只也看不见。";
   const scared = ghosts.filter((g) => g.scared).length; // seen or not: they all but vanish
   if (scared) return { deed: "scared", urgent: true, count, doing: scared > 1 && scared === ghosts.length ? "都被你吓跑了。" : `有${some(scared)}被你吓跑了。` };
   if (!n) return { deed: "none", urgent: false, count, doing: "等一会儿。" };
   const going = DEEDS.map(([deed, who, what], i) => ({ deed, urgent: i < ABOUT_YOU, what, n: here.filter(who).length })).filter((d) => d.n);
-  const pick = going.find((d) => d.urgent) || going.find((d) => d.deed !== last) || going[0];
+  const pick = going.find((d) => d.urgent) || going.find((d) => (d.deed === last) === keep) || going[0];
   if (!pick) return { deed: "drift", urgent: false, count, doing: n > 1 ? "各飘各的。" : "它自己在飘。" };
   return { deed: pick.deed, urgent: pick.urgent, count, doing: (pick.n < n ? `有${some(pick.n)}` : n > 1 ? "都" : "它") + pick.what };
 }

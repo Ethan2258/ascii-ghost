@@ -1,8 +1,8 @@
 // The page around the scene: the theme switch (in-scene palette blend synced with CSS), the lines
 // that tell what the ghosts are doing, the ground below, and record mode. The scene itself runs in a
 // worker (realm.js), except in record mode, whose frame(i) hands back each picture at once.
-import { mountRealm } from "./realm.js?v=e87db7be";
-import { tell } from "./tell.js?v=e87db7be";
+import { mountRealm } from "./realm.js?v=7797ef2d";
+import { tell } from "./tell.js?v=7797ef2d";
 
 const canvas = document.getElementById("sky");
 const params = new URLSearchParams(location.search);
@@ -12,7 +12,7 @@ if (params.has("record")) {
   // ?record=1320,450,240,24[,scale][&embed]  →  window.__sky.frame(i) returns frame i as a PNG data URL;
   // with &embed it is drawn on GitHub's README background colour, with no backdrop of its own.
   const [width, height, frames, fps, scale] = (params.get("record") || "").split(",").map(Number);
-  import("./scene.js?v=e87db7be").then(({ mount }) => {
+  import("./scene.js?v=7797ef2d").then(({ mount }) => {
     const sky = mount(canvas, { record: { width: width || 1320, height: height || 450, frames: frames || 240, fps: fps || 24, scale: scale || 1, embed: params.has("embed") } });
     sky.setTheme(params.get("theme") === "light");
     window.__sky = sky;
@@ -32,7 +32,7 @@ if (params.has("record")) {
   function applyTheme(isLight, animate = false) {
     root.dataset.theme = isLight ? "light" : "dark"; // the page colours blend over --theme-fade (CSS)
     themeButton.setAttribute("aria-checked", String(isLight));
-    document.querySelector('meta[name="theme-color"]').setAttribute("content", isLight ? "#c3cac7" : "#060808");
+    document.querySelector('meta[name="theme-color"]').setAttribute("content", isLight ? "#88908e" : "#060808");
     return sky.setTheme(isLight, { duration: animate ? THEME_FADE : 0 }); // and the scene blends with them
   }
 
@@ -59,16 +59,17 @@ if (params.has("record")) {
   watch(sky, remeasure);
 
   // Below ground nothing moves: it is laid out once the page above is up and running.
-  const below = () => import("./soil.js?v=e87db7be").then(({ dig }) => dig(document.querySelector(".soil")));
+  const below = () => import("./soil.js?v=7797ef2d").then(({ dig }) => dig(document.querySelector(".soil")));
   document.fonts.ready.then(() => (window.requestIdleCallback ? requestIdleCallback(below, { timeout: 600 }) : setTimeout(below, 200)));
 }
 
 /** Keep the first lines telling what the ghosts are doing. What concerns the visitor is told at
- *  once; the rest stays long enough to be read. */
+ *  once; the rest stays long enough to be read. Only the count is put right before that, once it has
+ *  been wrong for a moment. */
 function watch(sky, changed) {
   const many = document.querySelector(".many"), doing = document.querySelector(".doing");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let told = "", since = -1e9, inView = true;
+  let told = "", counted = "", since = 0, wrong = 0, inView = true;
   new IntersectionObserver((e) => { inView = e.at(-1).isIntersecting; }).observe(canvas);
 
   /** The old words fade out, the new ones in; `el` holds nothing but text. */
@@ -81,11 +82,20 @@ function watch(sky, changed) {
   }
   async function look() {
     if (!inView || document.hidden) return;
-    const now = tell(await sky.debug(), canvas.clientWidth, canvas.clientHeight, told), age = performance.now() - since;
-    if (age < (now.urgent && now.deed !== told ? 700 : 4200) && !(now.deed === "scared" && told !== "scared")) return;
-    told = now.deed; since = performance.now();
+    const about = [await sky.debug(), canvas.clientWidth, canvas.clientHeight, told], time = performance.now();
+    let now = tell(...about);
+    const other = now.deed !== told;
+    since ||= time; // the opening words have their moment too, once the scene is there
+    const due = (other && now.deed === "scared") || time - since > (!told ? 600 : other && now.urgent ? 700 : 4200);
+    wrong = now.count === counted ? 0 : wrong + 1;
+    if (!due) {
+      if (!told || wrong < 3) return;
+      now = tell(...about, true); // the same deed, if it still goes on
+    }
+    since = due || now.deed !== told ? time : Math.max(since, time - 2400); // and nothing else changes right after it
+    told = now.deed; counted = now.count; wrong = 0;
     say(many, now.count); say(doing, now.doing);
   }
-  setInterval(look, 450);
+  setInterval(look, 300);
   addEventListener("pointerdown", () => setTimeout(look, 120)); // it shows on them at once
 }
