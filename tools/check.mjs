@@ -101,10 +101,10 @@ for (const file of src) named(file, /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s
 for (const file of src) named(file, /\bnew\s+URL\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)/g);
 for (const file of tools) named(file, /^\s*(?:import\s*["'](\.{1,2}\/[^"']+)["']|(?:import|export)\b[^"'()]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["'])/gm);
 
-// 3. Local files index.html links to.
+// 3. Local files index.html links to, and the scripts it names.
 const html = join(root, "index.html");
-for (const m of readFileSync(html, "utf8").matchAll(/\b(?:src|href)="([^"]*)"/g)) {
-  const path = m[1].split(/[?#]/)[0];
+for (const m of readFileSync(html, "utf8").matchAll(/\b(?:src|href)="([^"]*)"|"(\.\/src\/[^"]*)"/g)) {
+  const path = (m[1] ?? m[2]).split(/[?#]/)[0];
   if (!path || path.startsWith("//") || /^[a-z][\w+.-]*:/i.test(path)) continue;
   if (!existsSync(join(root, path))) fail(html, `links to ${path}, which does not exist`);
 }
