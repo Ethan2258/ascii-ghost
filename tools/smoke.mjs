@@ -623,7 +623,7 @@ try {
         const light = (x, y, w, h) => { const d = ctx.getImageData(x, y, w, h).data, out = new Float32Array(d.length / 4); for (let k = 0; k < out.length; k++) out[k] = 0.3 * d[4 * k] + 0.6 * d[4 * k + 1] + 0.1 * d[4 * k + 2]; return out; };
         // steps it on without painting, which is most of the work; sky.redraw() then shows how it stands
         const pass = (seconds, dt) => { ctx.fillText = ctx.drawImage = () => {}; sky.simulate(seconds, dt); delete ctx.fillText; delete ctx.drawImage; };
-        look({ sky, pass, light, w, h, seen, more });
+        await look({ sky, canvas, pass, light, w, h, seen, more });
         sky.destroy(); canvas.remove();
       }
       return seen;
@@ -648,6 +648,21 @@ try {
     }));
     const ratio = bend[0] / bend[1];
     check(ratio > 0.8 && ratio < 1.25, `the body moves alike at 60 and 165 Hz (mean bend ${bend[0].toFixed(4)} and ${bend[1].toFixed(4)} rad)`);
+  });
+
+  // A phone is turned, or a window made smaller: whoever is in the picture stays in it.
+  for (const [from, to] of [[[844, 390], [390, 844]], [[1280, 800], [640, 800]]]) stepped.push(async () => {
+    const seen = await play({ width: from[0], height: from[1] }, "dark", 12, async ({ sky, canvas, pass, w, h, seen, more: [w1, h1] }) => {
+      const there = (w, h) => sky.debug().filter((g) => g.vis > 0.3 && g.x > 0 && g.x < w && g.y > 0 && g.y < h).length;
+      pass(15, 1 / 20);
+      const before = there(w, h);
+      canvas.style.width = w1 + "px"; canvas.style.height = h1 + "px";
+      dispatchEvent(new Event("resize"));
+      await new Promise((r) => setTimeout(r, 200));
+      seen.push([before, there(w1, h1)]);
+    }, { more: to });
+    const [before, after] = [0, 1].map((i) => seen.reduce((sum, o) => sum + o[i], 0));
+    check(before > 15 && after >= before * 0.9, `${from.join("x")} to ${to.join("x")}: the ghosts stay in the picture (${after} of ${before})`);
   });
 
   // The dark graveyard: the stones stand out against the sky on a phone as on a desktop, and the mist
