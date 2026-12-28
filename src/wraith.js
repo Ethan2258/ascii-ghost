@@ -1,18 +1,21 @@
 // A ghost's head and face, as a density field: shape space is in head radii, origin at the
 // centre of the head, y down. 1 is solid, 0 empty. The head is a hooded wisp of smoke, narrower
 // at the crown, flowing seamlessly into the shroud spine. The face is cut out as deep hollows.
-import { clamp, smoothstep } from "./util.js?v=e87db7be";
+import { clamp, smoothstep } from "./util.js?v=e3b83442";
 
-// [eye x, eye y, eye half-width, eye half-height, eye slant, mouth y, mouth half-width, mouth half-height]
+// [eye angle, eye y, eye half-width, eye half-height, eye slant, mouth y, mouth half-width, mouth half-height]
+// The face lies on the round front of the head: an eye sits at an angle (radians) to either side of the
+// nose, and all of it goes round with the head as it turns, narrowing toward the side.
 // slant > 0 droops the outer corner (sorrow), < 0 lifts it (anger)
 const FACES = [
-  [0.32, -0.14, 0.17, 0.27, 0.16, 0.42, 0.18, 0.24], // terror: tall hollow eyes, wide wailing mouth
-  [0.33, -0.10, 0.22, 0.13, -0.52, 0.34, 0.13, 0.15], // anger: sharp slanted eyes, tense hollow mouth
-  [0.31, -0.12, 0.19, 0.16, 0.55, 0.40, 0.12, 0.22], // sorrow: drooping eyes, long hollow moan
+  [0.48, -0.18, 0.16, 0.26, 0.14, 0.48, 0.145, 0.21], // terror: tall hollow eyes, wide wailing mouth
+  [0.52, -0.12, 0.2, 0.15, -0.5, 0.42, 0.13, 0.13], // anger: sharp slanted eyes, tense hollow mouth
+  [0.46, -0.15, 0.17, 0.18, 0.5, 0.46, 0.115, 0.2], // sorrow: drooping eyes, long hollow moan
 ];
+const ROUND = 0.6, TURN = 0.36; // the radius the face lies on, and how far the head turns to look aside (radians)
 
 /** Work out once what a pose needs for every point: { wave, gape, eye, lookX, lookY, reach, face
- *  (false, or 0..2), slim, asym, hood, stretch }. `radius` bounds everything wraithAt can draw. */
+ *  (false, or 0..2), slim, asym, hood, stretch, bold (larger eyes and mouth, for a face seen small) }. `radius` bounds everything wraithAt can draw. */
 export function poseWraith(p) {
   const hood = p.hood ?? 0.06, st = p.stretch || 0; // st > 0 draws the head out tall, < 0 squashes it
   p.hood = hood;
@@ -31,16 +34,18 @@ export function poseWraith(p) {
     p.radius = Math.max(p.radius, 2.4 + 0.6 * p.slim);
   }
   if (p.face === false) return p;
-  const F = FACES[p.face | 0], A = p.asym || 0;
+  const F = FACES[p.face | 0], A = p.asym || 0, bold = p.bold || 1;
+  const turn = p.lookX * TURN, across = ROUND * p.slim * (1 + 0.15 * (bold - 1)), nod = p.lookY * 0.07; // a narrow head has a narrow face
   p.eyes = [-1, 1].map((s) => {
-    const big = 1.18 * (1 + 0.16 * A * s), a = s * F[4];
+    const big = bold * (1 + 0.14 * A * s), a = s * F[4], at = s * F[0] + turn;
     return {
-      s, cx: s * F[0] + p.lookX * 0.09, cy: F[1] + p.lookY * 0.07 + 0.04 * A * s, ca: Math.cos(a), sa: Math.sin(a),
-      w: F[2] * big, h: F[3] * big * p.eye * (1 + 0.45 * Math.max(0, st)) + 0.035, // eyes go long in a wail
+      s, cx: across * Math.sin(at), cy: F[1] + nod + 0.015 * A * s, ca: Math.cos(a), sa: Math.sin(a),
+      w: F[2] * big * p.slim * Math.cos(at), h: F[3] * big * p.eye * (1 + 0.3 * Math.max(0, st)) + 0.035, // eyes go long in a wail
       len: 0.32 + 0.14 * A * s,
     };
   });
-  p.mw = F[6] * 1.16 * (1 + 0.38 * p.gape); p.mh = F[7] * 1.22 * (1 + 0.52 * p.gape); p.my = F[5];
+  p.mw = F[6] * bold * p.slim * Math.cos(turn) * (1 + 0.34 * p.gape); p.mh = F[7] * (1 + 0.6 * p.gape);
+  p.mx = across * Math.sin(turn); p.my = F[5] + nod + 0.55 * (p.mh - F[7]); // the jaw drops: it opens downward
   return p;
 }
 
@@ -85,15 +90,14 @@ export function wraithAt(p, x, y) {
 
   // Hollow mouth: always present, gaping wider in fright or when haunting the cursor
   const mw = p.mw, mh = p.mh;
-  const mx = (x - p.lookX * 0.06) / mw;
-  const my = (y - p.my - p.lookY * 0.04) / mh;
+  const mx = (x - p.mx) / mw, my = (y - p.my) / mh;
   const m = mx * mx + my * my;
   if (m < 1.55) keep *= smoothstep(0.42, 1.55, m);
   // and the mouth sags, dripping downward into the shroud
   const mt = (y - p.my - mh * 0.6) / 0.42;
   if (mt > 0 && mt < 1) {
     const w = mw * 0.42 * (1 - mt);
-    keep *= 1 - 0.55 * (1 - mt) * smoothstep(w, w * 0.45, Math.abs(x - p.lookX * 0.06));
+    keep *= 1 - 0.55 * (1 - mt) * smoothstep(w, w * 0.45, Math.abs(x - p.mx));
   }
 
   d *= keep;

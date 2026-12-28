@@ -1,7 +1,7 @@
 // Under the graves: earth, roots and what is buried there, all in the realm's own characters.
 // Plain text in a few <pre>s, worked out once per width, so scrolling past costs nothing.
-import { clamp, lerp, smoothstep, rng, hash3, fbm, lineGlyph } from "./util.js?v=e87db7be";
-import { poseWraith, wraithAt } from "./wraith.js?v=e87db7be";
+import { clamp, lerp, smoothstep, rng, hash3, fbm } from "./util.js?v=e3b83442";
+import { poseWraith, wraithAt } from "./wraith.js?v=e3b83442";
 
 const RAMP = " .:-=+*#%@";
 const shade = (v) => RAMP[clamp(Math.round(v * 9.4), 0, 9)];
@@ -13,6 +13,8 @@ const soft = (d, w = 0.12) => smoothstep(w, -w, d); // from a signed distance
 const box = (x, y, w, h) => Math.max(Math.abs(x) - w, Math.abs(y) - h);
 const ball = (x, y, r) => Math.hypot(x, y) - r;
 const pose = poseWraith({ wave: 1, gape: 0.35, eye: 1, lookX: 0, lookY: 0.2, reach: 0, face: 0, slim: 1, asym: 0.2 });
+for (const e of pose.eyes) { e.w *= 1.35; e.h *= 1.2; e.cx *= 1.2; } // a face seventeen characters wide needs large eyes
+pose.mw *= 1.2;
 
 const FINDS = {
   /** a rain cloud */
@@ -105,28 +107,28 @@ export function find(name) {
 
 // ─── earth and roots ────────────────────────────────────────────────────────
 
-/** The roots of a tree whose trunk meets the ground at (x, 0): tapering strokes, in pixels, as
- *  [x0, y0, x1, y1, width0, width1]. */
-function rootsOf(x, size, r) {
-  const strokes = [];
+/** The roots of a tree that stands at (x, y): a few thick ones that spread to all sides and turn
+ *  downward, each with finer ones leaving it in turn to one side and the other. In pixels, as strokes
+ *  [x0, y0, x1, y1, width0, width1]; `size` is how stout they are, `deep` how far they reach. */
+function rootsOf(x, y, size, deep, r) {
+  const strokes = [], STEP = 10;
   const grow = (x, y, angle, length, width, depth) => {
-    const n = Math.max(3, Math.round(length / 16));
-    let w = width;
-    for (let k = 0; k < n; k++) {
-      angle += (r() - 0.5) * 0.42 + (Math.PI / 2 - angle) * 0.05; // they wander, and feel their way down
-      const nx = x + Math.cos(angle) * 16, ny = y + Math.sin(angle) * 16, nw = lerp(width, width * 0.42, (k + 1) / n);
+    const n = Math.max(4, Math.round(length / STEP)), bend = ((r() - 0.5) * 0.8) / n;
+    let side = r() < 0.5 ? -1 : 1, next = 0.22 + r() * 0.12, sway = 0, w = width;
+    for (let k = 1; k <= n; k++) {
+      const u = k / n;
+      if (depth && u >= next && u < 0.9) {
+        grow(x, y, angle + side * (0.6 + r() * 0.4), length * 0.5 * (1.1 - 0.5 * u) * (0.8 + r() * 0.4), w * 0.66, depth - 1);
+        side = -side; next = u + 0.2 + r() * 0.12;
+      }
+      sway = sway * 0.8 + (r() - 0.5) * 0.11;
+      angle += bend + sway + ((Math.PI / 2 - angle) * 0.7) / n; // they feel their way down
+      const nx = x + Math.cos(angle) * STEP, ny = y + Math.sin(angle) * STEP, nw = width * (1 - 0.88 * u);
       strokes.push([x, y, nx, ny, w, nw]);
       x = nx; y = ny; w = nw;
-      if (depth > 0 && k > 0 && r() < 0.2) grow(x, y, angle + (r() < 0.5 ? -1 : 1) * (0.6 + r() * 0.5), length * 0.42, w * 0.5, depth - 2);
     }
-    if (depth <= 0) return;
-    const turn = 0.3 + r() * 0.35;
-    grow(x, y, angle - turn, length * (0.6 + r() * 0.25), w * 0.9, depth - 1);
-    grow(x, y, angle + turn * (0.6 + r() * 0.8), length * (0.55 + r() * 0.3), w * 0.75, depth - 1);
   };
-  grow(x - size * 0.16, 0, 2.5, size * 2, size * 0.3, 3);
-  grow(x, 0, 1.75, size * 2.3, size * 0.42, 3);
-  grow(x + size * 0.16, 0, 0.75, size * 1.5, size * 0.26, 2);
+  for (const [at, angle, length, width] of [[-0.2, 2.7, 0.8, 0.2], [-0.12, 2.15, 0.85, 0.26], [0, 1.64, 1, 0.33], [0.12, 1.05, 0.85, 0.26], [0.2, 0.45, 0.7, 0.21]]) grow(x + at * size, y, angle + (r() - 0.5) * 0.2, deep * length, size * width, 2);
   return strokes;
 }
 
@@ -145,8 +147,7 @@ export function dig(soil) {
     dirt.replaceChildren(probe);
     const cw = probe.getBoundingClientRect().width / 100, ch = parseFloat(getComputedStyle(dirt).lineHeight);
     const cols = Math.ceil(width / cw), rows = Math.ceil(height / ch);
-    const rise = Math.round((o.top - roots.getBoundingClientRect().top) / ch); // the roots begin above, in the scene's ground
-    const grid = () => new Array(cols * (rows + rise)).fill(" ");
+    const grid = () => new Array(cols * rows).fill(" ");
     const text = (g) => { let out = ""; for (let j = 0; j * cols < g.length; j++) out += g.slice(j * cols, (j + 1) * cols).join("").trimEnd() + "\n"; return out; };
 
     // where there is something to read, the earth is dug away: 0 there, 1 a few characters off
@@ -159,23 +160,20 @@ export function dig(soil) {
       }
     }
 
-    // the roots first, so the earth can keep off them
+    // the roots first, so the earth can keep off them: under the scene's big tree, and above any words there
     const tx = width * (innerHeight > innerWidth ? 0.86 : 0.9), size = clamp(Math.min(innerWidth, innerHeight) * 0.115, 40, 110);
-    const wood = new Float32Array(cols * (rows + rise)), lie = new Float32Array(cols * (rows + rise));
-    for (const [x0, y0, x1, y1, w0, w1] of rootsOf(tx, size, rng(12))) {
+    const below = [...soil.querySelectorAll("[data-clear]")].map((el) => el.getBoundingClientRect()).filter((b) => b.left - o.left < tx + size && b.right - o.left > tx - size).map((b) => b.top - o.top);
+    const wood = new Float32Array(cols * rows);
+    for (const [x0, y0, x1, y1, w0, w1] of rootsOf(tx, -size * 0.1, size, Math.min(size * 4.4, ...below), rng(12))) {
       const reach = w0 / 2 + cw, dx = x1 - x0, dy = y1 - y0, ll = dx * dx + dy * dy;
-      for (let j = Math.max(0, Math.floor((Math.min(y0, y1) - reach) / ch)); j <= Math.min(rows + rise - 1, (Math.max(y0, y1) + reach) / ch); j++) for (let i = Math.max(0, Math.floor((Math.min(x0, x1) - reach) / cw)); i <= Math.min(cols - 1, (Math.max(x0, x1) + reach) / cw); i++) {
-        const x = (i + 0.5) * cw, y = (j + 0.5) * ch, t = clamp(((x - x0) * dx + (y - y0) * dy) / ll, 0, 1);
-        const half = Math.max(lerp(w0, w1, t) / 2, cw * 0.5), d = Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
-        const v = d < half ? clamp(lerp(w0, w1, t) / 40 + 0.25, 0, 0.9) * (1 - 0.45 * (d / half) ** 2) : 0, k = j * cols + i;
-        if (v > wood[k]) { wood[k] = v; lie[k] = lerp(w0, w1, t) < cw * 1.3 ? Math.atan2(dy, dx) : 0; }
+      for (let j = Math.max(0, Math.floor((Math.min(y0, y1) - reach) / ch)); j <= Math.min(rows - 1, (Math.max(y0, y1) + reach) / ch); j++) for (let i = Math.max(0, Math.floor((Math.min(x0, x1) - reach) / cw)); i <= Math.min(cols - 1, (Math.max(x0, x1) + reach) / cw); i++) {
+        const x = (i + 0.5) * cw, y = (j + 0.5) * ch, t = clamp(((x - x0) * dx + (y - y0) * dy) / ll, 0, 1), k = j * cols + i;
+        const half = lerp(w0, w1, t) / 2, d = Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
+        wood[k] = Math.max(wood[k], clamp((half + cw * 0.6 - d) / cw, 0, 1) * clamp(0.38 + half / 18, 0, 0.85) * bare[k]); // how much of the cell it fills, most of all a stout one
       }
     }
     const trunk = grid();
-    for (let k = 0; k < trunk.length; k++) {
-      const under = k - rise * cols;
-      if (wood[k] > 0.04 && (under < 0 || bare[under] > 0.55)) trunk[k] = lie[k] ? lineGlyph(Math.cos(lie[k]), Math.sin(lie[k])) : shade(wood[k]);
-    }
+    for (let k = 0; k < trunk.length; k++) trunk[k] = shade(wood[k]);
 
     // the earth: one bed for each stretch of time, some coarse and some fine, the lines between uneven
     const beds = [...soil.querySelectorAll(".layer")].map((el) => (el.getBoundingClientRect().top - o.top) / ch);
@@ -184,13 +182,13 @@ export function dig(soil) {
     for (let i = 0; i < cols; i++) {
       const edge = beds.map((y, n) => y + Math.sin(i * 0.021 + n * 1.9) * 1.6 + (fbm(i * 0.035, n * 7.3, 13, 3) - 0.5) * 5);
       for (let j = 0; j < rows; j++) {
-        const k = j * cols + i, w = wood[(j + rise) * cols + i];
+        const k = j * cols + i;
         let n = 0;
         while (n < edge.length && j > edge[n]) n++;
         const near = n < edge.length ? edge[n] - j : 9, past = n ? j - edge[n - 1] : 9;
         let v = GRAIN[n % GRAIN.length] * (0.35 + 1.3 * fbm(i * 0.03, j * 0.09 + n * 5, 11, 3)) + (hash3(i, j, 3) - 0.5) * 0.42;
         if (near < 1.5) v += 0.22; else if (past < 1.5) v = 0; // packed above each line, a gap under it
-        v *= bare[k] * smoothstep(-1, 5, j) * (w > 0 ? 0 : 1);
+        v *= bare[k] * smoothstep(-1, 5, j) * (wood[k] > 0 ? 0 : 1);
         earth[k] = GRIT[clamp(Math.round(v * 5), 0, 5)];
       }
     }
@@ -198,7 +196,7 @@ export function dig(soil) {
     const r = rng(41);
     for (let n = Math.round((cols * rows) / 420); n > 0; n--) {
       const x = r() * cols, y = 4 + r() * (rows - 4), w = 1.6 + r() * r() * 7, h = (w * cw * (0.45 + r() * 0.3)) / ch;
-      if ([[0, 0], [-w, 0], [w, 0], [0, -h], [0, h]].some(([a, b]) => { const k = Math.round(y + b) * cols + Math.round(x + a); return !(bare[k] > 0.9) || wood[k + rise * cols] > 0; })) continue;
+      if ([[0, 0], [-w, 0], [w, 0], [0, -h], [0, h]].some(([a, b]) => { const k = Math.round(y + b) * cols + Math.round(x + a); return !(bare[k] > 0.9) || wood[k] > 0; })) continue;
       for (let j = Math.ceil(y - h - 1); j <= y + h + 1; j++) for (let i = Math.ceil(x - w - 1); i <= x + w + 1; i++) {
         if (i < 0 || j < 0 || i >= cols || j >= rows) continue;
         const d = Math.hypot((i - x) / w, (j - y) / h);
